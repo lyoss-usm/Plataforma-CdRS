@@ -52,6 +52,12 @@ export const devolucionSchema = z.object({
 });
 export type DevolucionDto = z.infer<typeof devolucionSchema>;
 
+/** Respuesta de POST /admin/prestamos. */
+export const prestamoCreadoSchema = z.object({ idPrestamo: integerIdSchema });
+
+/** Respuesta de POST /admin/prestamos/sansanos (alta rápida § 1.3). */
+export const sansanoCreadoSchema = z.object({ sansano: sansanoSchema });
+
 // Respuestas de las búsquedas del cajero (GET /admin/prestamos/ejemplares|sansanos).
 
 export const fichaEjemplarSchema = z.object({
