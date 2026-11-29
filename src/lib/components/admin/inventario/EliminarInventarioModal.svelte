@@ -1,12 +1,13 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
 	import Modal from '$lib/components/admin/primitives/Modal.svelte';
+	import type { Resultado } from '$lib/stores/inventario.svelte';
 
 	interface Props {
 		titulo: string;
 		mensaje: string;
 		onclose: () => void;
-		onConfirmar: () => Promise<{ ok: boolean; motivo: string }>;
+		onConfirmar: () => Promise<Resultado>;
 	}
 
 	let { titulo, mensaje, onclose, onConfirmar }: Props = $props();
@@ -25,7 +26,7 @@
 		enviando = false;
 
 		if (!resultado.ok) {
-			error = resultado.motivo;
+			error = resultado.error;
 			return;
 		}
 

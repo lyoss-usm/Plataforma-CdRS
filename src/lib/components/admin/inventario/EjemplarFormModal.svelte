@@ -147,8 +147,8 @@
 
 			const resultado = await inventario.crearEjemplar(validado.data);
 
-			if (!resultado.ok || !resultado.dato) {
-				error = resultado.motivo;
+			if (!resultado.ok) {
+				error = resultado.error;
 				return;
 			}
 
@@ -181,7 +181,7 @@
 		const resultado = await inventario.actualizarEjemplar(ejemplar.idEjemplar, validado.data);
 
 		if (!resultado.ok) {
-			error = resultado.motivo;
+			error = resultado.error;
 			return;
 		}
 

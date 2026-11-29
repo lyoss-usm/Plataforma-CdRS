@@ -4,6 +4,8 @@ import type { PostgrestError } from '@supabase/supabase-js';
 import {
 	ejemplarSchema,
 	juegoSchema,
+	type AltaEjemplarDto,
+	type EdicionEjemplarDto,
 	type Ejemplar,
 	type Juego,
 	type NombrePermiso
@@ -90,6 +92,92 @@ export async function siguienteIdEjemplar(
 	return `${prefijo}-${String(mayor + 1).padStart(3, '0')}`;
 }
 
+/** Fallos que detecta el servidor antes de llegar a Postgres; `respuestaErrorInventario` los traduce. */
+export type FalloInventario = 'juego_inexistente' | 'ejemplar_inexistente' | 'estado_prestado';
+
+type Escritura<T> =
+	| { dato: T; error: null }
+	| { dato: null; error: PostgrestError | FalloInventario };
+
+const INTENTOS_ALTA = 5;
+
+/**
+ * Alta de Ejemplar: el sistema genera el idEjemplar (wiki §2.1). Si otro alta concurrente tomó el
+ * mismo correlativo (UNIQUE), se reintenta con el siguiente.
+ */
+export async function crearEjemplar(
+	supabase: ClienteSupabase,
+	datos: AltaEjemplarDto
+): Promise<Escritura<Ejemplar>> {
+	const { data: juego, error: errorJuego } = await supabase
+		.from('Juego')
+		.select('nombreJuego')
+		.eq('idJuego', datos.idJuego)
+		.maybeSingle();
+
+	if (errorJuego) return { dato: null, error: errorJuego };
+	if (!juego) return { dato: null, error: 'juego_inexistente' };
+
+	for (let intento = 1; ; intento += 1) {
+		const idEjemplar = await siguienteIdEjemplar(supabase, juego.nombreJuego);
+		const { data, error } = await supabase
+			.from('Ejemplar')
+			.insert({ ...datos, idEjemplar })
+			.select()
+			.single();
+
+		if (!error) return { dato: ejemplarSchema.parse(data), error: null };
+		if (error.code !== '23505' || intento === INTENTOS_ALTA) return { dato: null, error };
+	}
+}
+
+export async function actualizarEjemplar(
+	supabase: ClienteSupabase,
+	idEjemplar: string,
+	cambios: EdicionEjemplarDto
+): Promise<Escritura<Ejemplar>> {
+	const { data: actual, error: errorActual } = await supabase
+		.from('Ejemplar')
+		.select('estadoEjemplar')
+		.eq('idEjemplar', idEjemplar)
+		.maybeSingle();
+
+	if (errorActual) return { dato: null, error: errorActual };
+	if (!actual) return { dato: null, error: 'ejemplar_inexistente' };
+
+	// «Prestado» entra y sale solo por los flujos de préstamo (wiki §2.1): el inventario no lo asigna
+	// ni lo quita, pero sí puede corregir el resto de la ficha de un ejemplar prestado.
+	const cambiaEstado =
+		cambios.estadoEjemplar !== undefined && cambios.estadoEjemplar !== actual.estadoEjemplar;
+	if (
+		cambiaEstado &&
+		(cambios.estadoEjemplar === 'Prestado' || actual.estadoEjemplar === 'Prestado')
+	) {
+		return { dato: null, error: 'estado_prestado' };
+	}
+
+	const { data, error } = await supabase
+		.from('Ejemplar')
+		.update(cambios)
+		.eq('idEjemplar', idEjemplar)
+		.select()
+		.maybeSingle();
+
+	if (error) return { dato: null, error };
+	if (!data) return { dato: null, error: 'ejemplar_inexistente' };
+
+	return { dato: ejemplarSchema.parse(data), error: null };
+}
+
+const fallos: Record<FalloInventario, { status: number; error: string }> = {
+	juego_inexistente: { status: 404, error: 'El juego no existe' },
+	ejemplar_inexistente: { status: 404, error: 'El ejemplar no existe' },
+	estado_prestado: {
+		status: 409,
+		error: 'El estado «Prestado» solo lo asignan y lo quitan los préstamos, no el inventario.'
+	}
+};
+
 // Restricciones de Juego/Ejemplar: el detalle de Postgres nombra la columna o tabla en conflicto.
 const duplicados: [columna: string, mensaje: string][] = [
 	['nombreJuego', 'Ya existe un juego con ese nombre.'],
@@ -110,7 +198,15 @@ const referencias: [tabla: string, mensaje: string][] = [
 ];
 
 /** Traduce errores de Postgres (UNIQUE, FK RESTRICT, triggers de Juego) a respuestas legibles. */
-export function respuestaErrorInventario(error: PostgrestError, contexto: string): Response {
+export function respuestaErrorInventario(
+	error: PostgrestError | FalloInventario,
+	contexto: string
+): Response {
+	if (typeof error === 'string') {
+		const { status, error: mensaje } = fallos[error];
+		return json({ error: mensaje }, { status });
+	}
+
 	if (error.code === '42501') {
 		return json({ error: 'Tu cargo no puede administrar el inventario' }, { status: 403 });
 	}

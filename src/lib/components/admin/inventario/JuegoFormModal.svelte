@@ -232,14 +232,14 @@
 			const resultado = await inventario.crearJuego(validado.data);
 
 			if (!resultado.ok) {
-				error = resultado.motivo;
+				error = resultado.error;
 				return;
 			}
 
 			notificaciones.mostrar(
 				'success',
 				'Juego creado',
-				`«${resultado.dato?.nombreJuego}» ya aparece en el catálogo como no disponible hasta agregar ejemplares.`
+				`«${resultado.dato.nombreJuego}» ya aparece en el catálogo como no disponible hasta agregar ejemplares.`
 			);
 			onclose();
 			return;
@@ -264,14 +264,14 @@
 		const resultado = await inventario.actualizarJuego(juego.idJuego, validado.data);
 
 		if (!resultado.ok) {
-			error = resultado.motivo;
+			error = resultado.error;
 			return;
 		}
 
 		notificaciones.mostrar(
 			'success',
 			'Juego actualizado',
-			`Los cambios de «${resultado.dato?.nombreJuego}» quedaron guardados.`
+			`Los cambios de «${resultado.dato.nombreJuego}» quedaron guardados.`
 		);
 		onclose();
 	}
