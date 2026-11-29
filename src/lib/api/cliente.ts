@@ -9,13 +9,20 @@ import type { z } from 'zod';
 /** Códigos que genera el cliente; el resto viene del endpoint (`{ error, codigo }`). */
 export type CodigoCliente = 'sesion_expirada' | 'red' | 'cancelado' | 'respuesta_invalida';
 
-export type Resultado<T = null> =
-	| { ok: true; dato: T }
-	| { ok: false; status: number; error: string; codigo?: CodigoCliente | (string & {}) };
+export type Fallo = {
+	ok: false;
+	status: number;
+	error: string;
+	codigo?: CodigoCliente | (string & {});
+	/** Mensaje por campo del formulario, si el endpoint lo indica. */
+	campos?: Record<string, string>;
+};
+
+export type Resultado<T = null> = { ok: true; dato: T } | Fallo;
 
 export interface OpcionesPedido<T> {
 	method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-	/** Se envía como JSON. */
+	/** Se envía como JSON, o tal cual si es un `FormData`. */
 	cuerpo?: unknown;
 	/** Valida la respuesta exitosa; sin schema, `dato` es `null`. */
 	schema?: z.ZodType<T>;
@@ -24,6 +31,13 @@ export interface OpcionesPedido<T> {
 	senal?: AbortSignal;
 	/** Inyectable para pruebas o para el `fetch` de un `load`. */
 	fetch?: typeof fetch;
+	/** Opciones de `fetch` que no cubren las anteriores (p. ej. `cache`). */
+	init?: Omit<RequestInit, 'method' | 'body' | 'headers' | 'signal'>;
+}
+
+export interface Archivo {
+	nombre: string | null;
+	blob: Blob;
 }
 
 const MENSAJES = {
@@ -33,39 +47,87 @@ const MENSAJES = {
 	respuesta_invalida: 'El servidor respondió algo inesperado. Inténtalo de nuevo.'
 } satisfies Record<CodigoCliente, string>;
 
-function fallo(status: number, codigo: CodigoCliente): Resultado<never> {
+function fallo(status: number, codigo: CodigoCliente): Fallo {
 	return { ok: false, status, error: MENSAJES[codigo], codigo };
 }
 
-/** Une `error` con los `detalles` por campo que devuelve `leerCuerpo` al fallar zod. */
-function mensajeDeError(cuerpo: unknown, porDefecto: string): string {
-	if (!cuerpo || typeof cuerpo !== 'object') return porDefecto;
-
-	const { error, detalles } = cuerpo as { error?: unknown; detalles?: unknown };
-	const mensaje = typeof error === 'string' && error ? error : porDefecto;
-	const campos =
-		detalles && typeof detalles === 'object'
-			? Object.values(detalles)
-					.flat()
-					.filter((d) => typeof d === 'string')
-			: [];
-
-	return campos.length > 0 ? `${mensaje}: ${campos.join(', ')}` : mensaje;
+/**
+ * Cuerpo de error de los endpoints. Admin responde `{ error, detalles }` (`leerCuerpo`); los
+ * públicos de `/api/*` aún responden `{ message, issues, field }` hasta unificarlos.
+ */
+interface CuerpoError {
+	error?: unknown;
+	message?: unknown;
+	codigo?: unknown;
+	detalles?: unknown;
+	issues?: unknown;
+	field?: unknown;
 }
 
-export async function pedir<T = null>(
+const esTexto = (valor: unknown): valor is string => typeof valor === 'string' && valor !== '';
+
+/** Primer mensaje por campo, desde `field`, `issues` (zod) o `detalles` (zod aplanado). */
+function camposDeError(cuerpo: CuerpoError): Record<string, string> | undefined {
+	const campos: Record<string, string> = {};
+	const agregar = (campo: unknown, mensaje: unknown) => {
+		if (esTexto(campo) && esTexto(mensaje) && !(campo in campos)) campos[campo] = mensaje;
+	};
+
+	agregar(cuerpo.field, cuerpo.message);
+
+	if (Array.isArray(cuerpo.issues)) {
+		for (const issue of cuerpo.issues as { path?: unknown[]; message?: unknown }[]) {
+			agregar(issue?.path?.[0], issue?.message);
+		}
+	}
+
+	if (cuerpo.detalles && typeof cuerpo.detalles === 'object') {
+		for (const [campo, mensajes] of Object.entries(cuerpo.detalles)) {
+			agregar(campo, Array.isArray(mensajes) ? mensajes[0] : mensajes);
+		}
+	}
+
+	return Object.keys(campos).length > 0 ? campos : undefined;
+}
+
+function falloDeRespuesta(res: Response, datos: unknown, porDefecto: string): Fallo {
+	const cuerpo: CuerpoError = datos && typeof datos === 'object' ? datos : {};
+	const mensaje = esTexto(cuerpo.error)
+		? cuerpo.error
+		: esTexto(cuerpo.message)
+			? cuerpo.message
+			: porDefecto;
+	// Los `detalles` de admin se suman al mensaje (así los muestran el cajero y el inventario).
+	const detalles =
+		cuerpo.detalles && typeof cuerpo.detalles === 'object'
+			? Object.values(cuerpo.detalles).flat().filter(esTexto)
+			: [];
+
+	return {
+		ok: false,
+		status: res.status,
+		error: detalles.length > 0 ? `${mensaje}: ${detalles.join(', ')}` : mensaje,
+		codigo: esTexto(cuerpo.codigo) ? cuerpo.codigo : undefined,
+		campos: camposDeError(cuerpo)
+	};
+}
+
+/** `fetch` con los errores de red, cancelación y sesión ya traducidos. */
+async function solicitar(
 	url: string,
-	opciones: OpcionesPedido<T> = {}
-): Promise<Resultado<T>> {
-	const { method = 'GET', cuerpo, schema, errorPorDefecto = 'Error del servidor' } = opciones;
-	const conCuerpo = cuerpo !== undefined;
+	opciones: OpcionesPedido<unknown>
+): Promise<Response | Fallo> {
+	const { method = 'GET', cuerpo } = opciones;
+	const esFormulario = typeof FormData !== 'undefined' && cuerpo instanceof FormData;
+	const esJson = cuerpo !== undefined && !esFormulario;
 
 	let res: Response;
 	try {
 		res = await (opciones.fetch ?? fetch)(url, {
+			...opciones.init,
 			method,
-			headers: conCuerpo ? { 'content-type': 'application/json' } : undefined,
-			body: conCuerpo ? JSON.stringify(cuerpo) : undefined,
+			headers: esJson ? { 'content-type': 'application/json' } : undefined,
+			body: esFormulario ? cuerpo : esJson ? JSON.stringify(cuerpo) : undefined,
 			signal: opciones.senal
 		});
 	} catch (e) {
@@ -78,17 +140,21 @@ export async function pedir<T = null>(
 		return fallo(401, 'sesion_expirada');
 	}
 
+	return res;
+}
+
+export async function pedir<T = null>(
+	url: string,
+	opciones: OpcionesPedido<T> = {}
+): Promise<Resultado<T>> {
+	const { method = 'GET', schema, errorPorDefecto = 'Error del servidor' } = opciones;
+
+	const res = await solicitar(url, opciones);
+	if (!(res instanceof Response)) return res;
+
 	const datos: unknown = await res.json().catch(() => null);
 
-	if (!res.ok) {
-		const codigo = (datos as { codigo?: unknown } | null)?.codigo;
-		return {
-			ok: false,
-			status: res.status,
-			error: mensajeDeError(datos, errorPorDefecto),
-			codigo: typeof codigo === 'string' ? codigo : undefined
-		};
-	}
+	if (!res.ok) return falloDeRespuesta(res, datos, errorPorDefecto);
 
 	if (!schema) return { ok: true, dato: null as T };
 
@@ -99,4 +165,26 @@ export async function pedir<T = null>(
 	}
 
 	return { ok: true, dato: validacion.data };
+}
+
+/** Descarga un archivo (CSV, ZIP, HTML estático…); `nombre` sale de `Content-Disposition`. */
+export async function pedirArchivo(
+	url: string,
+	opciones: Omit<OpcionesPedido<never>, 'schema'> = {}
+): Promise<Resultado<Archivo>> {
+	const res = await solicitar(url, opciones);
+	if (!(res instanceof Response)) return res;
+
+	if (!res.ok) {
+		const datos: unknown = await res.json().catch(() => null);
+		return falloDeRespuesta(res, datos, opciones.errorPorDefecto ?? 'Error del servidor');
+	}
+
+	try {
+		const nombre = res.headers.get('Content-Disposition')?.match(/filename="(.+?)"/)?.[1] ?? null;
+		return { ok: true, dato: { nombre, blob: await res.blob() } };
+	} catch (e) {
+		const cancelado = e instanceof DOMException && e.name === 'AbortError';
+		return fallo(0, cancelado ? 'cancelado' : 'red');
+	}
 }
