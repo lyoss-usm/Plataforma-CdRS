@@ -1,5 +1,4 @@
 import { json } from '@sveltejs/kit';
-import { z } from 'zod';
 import type { PostgrestError } from '@supabase/supabase-js';
 import {
 	busquedaSolicitanteSchema,
@@ -15,6 +14,7 @@ import {
 	type Sansano
 } from '$lib/schemas';
 import type { StaffSesion } from './auth';
+import type { MensajesPostgres } from './respuestas';
 import type { ClienteSupabase } from './supabase';
 
 /**
@@ -33,54 +33,15 @@ export function autorizarCajero(staff: StaffSesion | null): Response | null {
 	return null;
 }
 
-/** Valida el cuerpo JSON; si falla devuelve la respuesta 400 con los errores por campo. */
-export async function leerCuerpo<T extends z.ZodType>(
-	request: Request,
-	schema: T
-): Promise<{ datos: z.infer<T>; error: null } | { datos: null; error: Response }> {
-	const cuerpo = await request.json().catch(() => undefined);
-	const validacion = schema.safeParse(cuerpo);
-
-	if (!validacion.success) {
-		return {
-			datos: null,
-			error: json(
-				{ error: 'Datos inválidos', detalles: z.flattenError(validacion.error).fieldErrors },
-				{ status: 400 }
-			)
-		};
+/** Errores de Postgres del cajero: RPC de préstamos y alta de sansano (restricciones de Sansano). */
+export const mensajesCajero: MensajesPostgres = {
+	restricciones: {
+		Sansano_pkey: 'Ya existe un sansano con ese RUT.',
+		Sansano_rolSansano_key: 'Ya existe un sansano con ese rol.',
+		Sansano_telefono_key: 'El teléfono ya está registrado.',
+		Sansano_correoInstitucional_key: 'El correo ya está registrado.'
 	}
-
-	return { datos: validacion.data, error: null };
-}
-
-// Restricciones UNIQUE de Sansano: el detalle de Postgres nombra la columna repetida.
-const duplicadosSansano: [columna: string, mensaje: string][] = [
-	['rutSansano', 'Ya existe un sansano con ese RUT.'],
-	['rolSansano', 'Ya existe un sansano con ese rol.'],
-	['telefono', 'El teléfono ya está registrado.'],
-	['correoInstitucional', 'El correo ya está registrado.']
-];
-
-/** Traduce errores de Postgres/RPC (ver 20261030120000_endurecer_rpc_prestamos.sql). */
-export function respuestaErrorDb(error: PostgrestError, contexto: string): Response {
-	if (error.code === '42501') {
-		return json({ error: error.message }, { status: 403 });
-	}
-
-	if (error.code === 'P0001') {
-		const status = error.hint?.endsWith('_inexistente') ? 404 : 409;
-		return json({ error: error.message }, { status });
-	}
-
-	if (error.code === '23505') {
-		const duplicado = duplicadosSansano.find(([columna]) => error.details?.includes(columna));
-		return json({ error: duplicado?.[1] ?? 'El registro ya existe.' }, { status: 409 });
-	}
-
-	console.error(`${contexto}:`, error);
-	return json({ error: 'Error interno del servidor' }, { status: 500 });
-}
+};
 
 function fallar(error: PostgrestError, contexto: string): never {
 	throw new Error(`${contexto}: ${error.message}`, { cause: error });

@@ -10,6 +10,7 @@ import {
 } from '$lib/schemas';
 import type { StaffSesion } from './auth';
 import type { ClienteSupabase } from './supabase';
+import { respuestaError } from './respuestas';
 import { enviarInvitacion } from './supabaseAdmin';
 
 /**
@@ -60,7 +61,7 @@ export function respuestaGestion(resultado: ResultadoGestion): Response {
 		return json({ mensaje: resultado.mensaje });
 	}
 
-	return json({ error: resultado.mensaje, campos: resultado.campos }, { status: resultado.status });
+	return respuestaError(resultado.status, resultado.mensaje, { campos: resultado.campos });
 }
 
 /** Errores de zod → `{ campo: mensaje }` para pintarlos junto a cada input. */

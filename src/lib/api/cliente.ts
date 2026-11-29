@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { respuestaErrorSchema } from '$lib/schemas/common';
 
 /**
  * Cliente API común (capa 3, #54): una sola forma de llamar a los endpoints propios y de leer sus
@@ -52,68 +53,27 @@ function fallo(status: number, codigo: CodigoCliente): Fallo {
 }
 
 /**
- * Cuerpo de error de los endpoints: `{ error, campos }` (miembros), `{ error, detalles }`
- * (`leerCuerpo`) o, en los públicos de `/api/*`, `{ message, issues, field }` hasta unificarlos.
+ * Lee el cuerpo de error único de los endpoints (`respuestaErrorSchema`). Si no lo trae (p. ej. un
+ * error propio de SvelteKit, en inglés), se usa el mensaje por defecto de la llamada.
  */
-interface CuerpoError {
-	error?: unknown;
-	message?: unknown;
-	codigo?: unknown;
-	campos?: unknown;
-	detalles?: unknown;
-	issues?: unknown;
-	field?: unknown;
-}
-
-const esTexto = (valor: unknown): valor is string => typeof valor === 'string' && valor !== '';
-
-/** Primer mensaje por campo, desde `campos`, `field`, `issues` (zod) o `detalles` (zod aplanado). */
-function camposDeError(cuerpo: CuerpoError): Record<string, string> | undefined {
-	const campos: Record<string, string> = {};
-	const agregar = (campo: unknown, mensaje: unknown) => {
-		if (esTexto(campo) && esTexto(mensaje) && !(campo in campos)) campos[campo] = mensaje;
-	};
-
-	if (cuerpo.campos && typeof cuerpo.campos === 'object') {
-		for (const [campo, mensaje] of Object.entries(cuerpo.campos)) agregar(campo, mensaje);
-	}
-
-	agregar(cuerpo.field, cuerpo.message);
-
-	if (Array.isArray(cuerpo.issues)) {
-		for (const issue of cuerpo.issues as { path?: unknown[]; message?: unknown }[]) {
-			agregar(issue?.path?.[0], issue?.message);
-		}
-	}
-
-	if (cuerpo.detalles && typeof cuerpo.detalles === 'object') {
-		for (const [campo, mensajes] of Object.entries(cuerpo.detalles)) {
-			agregar(campo, Array.isArray(mensajes) ? mensajes[0] : mensajes);
-		}
-	}
-
-	return Object.keys(campos).length > 0 ? campos : undefined;
-}
-
 function falloDeRespuesta(res: Response, datos: unknown, porDefecto: string): Fallo {
-	const cuerpo: CuerpoError = datos && typeof datos === 'object' ? datos : {};
-	const mensaje = esTexto(cuerpo.error)
-		? cuerpo.error
-		: esTexto(cuerpo.message)
-			? cuerpo.message
-			: porDefecto;
-	// Los `detalles` de admin se suman al mensaje (así los muestran el cajero y el inventario).
-	const detalles =
-		cuerpo.detalles && typeof cuerpo.detalles === 'object'
-			? Object.values(cuerpo.detalles).flat().filter(esTexto)
-			: [];
+	const cuerpo = respuestaErrorSchema.safeParse(datos);
+
+	if (!cuerpo.success) {
+		return { ok: false, status: res.status, error: porDefecto };
+	}
+
+	const { error, codigo, campos, detalles } = cuerpo.data;
+	const mensaje = error || porDefecto;
+	// Los `detalles` de `leerCuerpo` se suman al mensaje (así los muestran el cajero y el inventario).
+	const extra = Object.values(detalles ?? {}).flat();
 
 	return {
 		ok: false,
 		status: res.status,
-		error: detalles.length > 0 ? `${mensaje}: ${detalles.join(', ')}` : mensaje,
-		codigo: esTexto(cuerpo.codigo) ? cuerpo.codigo : undefined,
-		campos: camposDeError(cuerpo)
+		error: extra.length > 0 ? `${mensaje}: ${extra.join(', ')}` : mensaje,
+		codigo,
+		campos
 	};
 }
 

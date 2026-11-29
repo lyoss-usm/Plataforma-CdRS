@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { createJuegoSchema, juegoSchema } from '$lib/schemas';
-import { leerCuerpo } from '$lib/server/cajero';
+import { leerCuerpo } from '$lib/server/respuestas';
 import { autorizarInventario, respuestaErrorInventario } from '$lib/server/inventario';
 import type { RequestHandler } from './$types';
 

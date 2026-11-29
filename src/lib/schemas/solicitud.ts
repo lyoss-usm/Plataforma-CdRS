@@ -186,17 +186,3 @@ export const solicitudWebCreadaSchema = z.object({
 	idSolicitud: integerIdSchema
 });
 export type SolicitudWebCreada = z.infer<typeof solicitudWebCreadaSchema>;
-
-export const respuestaErrorSolicitudWebSchema = z.object({
-	message: z.string().min(1),
-	field: z.string().optional(),
-	issues: z
-		.array(
-			z.object({
-				path: z.array(z.union([z.string(), z.number()])),
-				message: z.string().min(1)
-			})
-		)
-		.optional()
-});
-export type RespuestaErrorSolicitudWeb = z.infer<typeof respuestaErrorSolicitudWebSchema>;

@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { devolucionSchema, prestamoJuntaSchema } from '$lib/schemas';
-import { autorizarCajero, leerCuerpo, respuestaErrorDb } from '$lib/server/cajero';
+import { autorizarCajero, mensajesCajero } from '$lib/server/cajero';
+import { leerCuerpo, respuestaErrorPostgres } from '$lib/server/respuestas';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -17,7 +18,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	});
 
 	if (error) {
-		return respuestaErrorDb(error, 'No se pudo crear el préstamo de junta');
+		return respuestaErrorPostgres(error, 'No se pudo crear el préstamo de junta', mensajesCajero);
 	}
 
 	return json({ success: true, idPrestamo }, { status: 201 });
@@ -36,7 +37,7 @@ export const PATCH: RequestHandler = async ({ request, locals }) => {
 	});
 
 	if (error) {
-		return respuestaErrorDb(error, 'No se pudo registrar la devolución');
+		return respuestaErrorPostgres(error, 'No se pudo registrar la devolución', mensajesCajero);
 	}
 
 	return json({ success: true });

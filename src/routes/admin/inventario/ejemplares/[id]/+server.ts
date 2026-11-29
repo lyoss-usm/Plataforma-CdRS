@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { edicionEjemplarSchema } from '$lib/schemas';
 import { ejemplarIdSchema } from '$lib/schemas/common';
-import { leerCuerpo } from '$lib/server/cajero';
+import { leerCuerpo } from '$lib/server/respuestas';
 import {
 	actualizarEjemplar,
 	autorizarInventario,

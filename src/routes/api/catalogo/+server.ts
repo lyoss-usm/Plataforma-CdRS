@@ -1,5 +1,6 @@
 import { obtenerCatalogo } from '$lib/server/catalog';
 import { catalogQuerySchema } from '$lib/schemas';
+import { camposDeZod, respuestaError } from '$lib/server/respuestas';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
@@ -41,13 +42,10 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 	});
 
 	if (!validation.success) {
-		return json(
-			{
-				message: 'Los filtros del catálogo no son válidos.',
-				issues: validation.error.issues
-			},
-			{ status: 400 }
-		);
+		return respuestaError(400, 'Los filtros del catálogo no son válidos.', {
+			codigo: 'datos_invalidos',
+			campos: camposDeZod(validation.error)
+		});
 	}
 
 	try {
@@ -56,11 +54,6 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 	} catch (error) {
 		console.error('No se pudo obtener el catálogo:', error);
 
-		return json(
-			{
-				message: 'No se pudo cargar el catálogo.'
-			},
-			{ status: 500 }
-		);
+		return respuestaError(500, 'No se pudo cargar el catálogo.', { codigo: 'error_interno' });
 	}
 };

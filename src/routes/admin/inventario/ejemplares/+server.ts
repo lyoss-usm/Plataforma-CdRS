@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { altaEjemplarSchema } from '$lib/schemas';
-import { leerCuerpo } from '$lib/server/cajero';
+import { leerCuerpo } from '$lib/server/respuestas';
 import {
 	autorizarInventario,
 	crearEjemplar,

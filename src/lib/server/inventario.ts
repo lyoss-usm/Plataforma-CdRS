@@ -11,6 +11,7 @@ import {
 	type NombrePermiso
 } from '$lib/schemas';
 import type { StaffSesion } from './auth';
+import { respuestaError, respuestaErrorPostgres, type MensajesPostgres } from './respuestas';
 import type { ClienteSupabase } from './supabase';
 
 export interface InventarioCompleto {
@@ -178,64 +179,34 @@ const fallos: Record<FalloInventario, { status: number; error: string }> = {
 	}
 };
 
-// Restricciones de Juego/Ejemplar: el detalle de Postgres nombra la columna o tabla en conflicto.
-const duplicados: [columna: string, mensaje: string][] = [
-	['nombreJuego', 'Ya existe un juego con ese nombre.'],
-	['idBgg', 'Ese juego de BGG ya está enlazado a otra ficha.'],
-	['idEjemplar', 'Ya existe un ejemplar con ese código.']
-];
+const HISTORIAL =
+	'Tiene historial de solicitudes o préstamos. Márcalo «Perdido» o «Con su dueño» en vez de borrarlo.';
 
-const referencias: [tabla: string, mensaje: string][] = [
-	['"Ejemplar"', 'Tiene ejemplares asociados. Elimínalos primero.'],
-	[
-		'"Juego"',
-		'Es el juego base de una o más expansiones. Cambia o elimina esas expansiones primero.'
-	],
-	[
-		'"Solicitud"',
-		'Tiene historial de solicitudes o préstamos. Márcalo «Perdido» o «Con su dueño» en vez de borrarlo.'
-	]
-];
+/** Errores de Postgres del inventario: restricciones de Juego/Ejemplar y triggers de Juego. */
+const mensajesInventario: MensajesPostgres = {
+	sinPermiso: 'Tu cargo no puede administrar el inventario',
+	restricciones: {
+		Juego_nombreJuego_key: 'Ya existe un juego con ese nombre.',
+		Juego_idBgg_key: 'Ese juego de BGG ya está enlazado a otra ficha.',
+		Ejemplar_pkey: 'Ya existe un ejemplar con ese código.',
+		Ejemplar_idJuego_fkey: 'Tiene ejemplares asociados. Elimínalos primero.',
+		Juego_idJuegoBase_fkey:
+			'Es el juego base de una o más expansiones. Cambia o elimina esas expansiones primero.',
+		Solicitud_idEjemplar_fkey: HISTORIAL,
+		Solicitud_idExpansion_fkey: HISTORIAL
+	},
+	// chk_juego_base_expansion (mensaje de Postgres en inglés) y trg_validar_juego_base (en español).
+	invalido: 'Una expansión necesita su juego base y un juego base no lleva uno.'
+};
 
-/** Traduce errores de Postgres (UNIQUE, FK RESTRICT, triggers de Juego) a respuestas legibles. */
+/** Traduce los fallos del servidor y los errores de Postgres a la respuesta del endpoint. */
 export function respuestaErrorInventario(
 	error: PostgrestError | FalloInventario,
 	contexto: string
 ): Response {
 	if (typeof error === 'string') {
-		const { status, error: mensaje } = fallos[error];
-		return json({ error: mensaje }, { status });
+		return respuestaError(fallos[error].status, fallos[error].error, { codigo: error });
 	}
 
-	if (error.code === '42501') {
-		return json({ error: 'Tu cargo no puede administrar el inventario' }, { status: 403 });
-	}
-
-	if (error.code === '23505') {
-		const duplicado = duplicados.find(([columna]) => error.details?.includes(columna));
-		return json({ error: duplicado?.[1] ?? 'El registro ya existe.' }, { status: 409 });
-	}
-
-	if (error.code === '23503') {
-		const referencia = referencias.find(([tabla]) => error.details?.includes(tabla));
-		return json(
-			{ error: referencia?.[1] ?? 'El registro está en uso y no se puede eliminar.' },
-			{ status: 409 }
-		);
-	}
-
-	// chk_juego_base_expansion (mensaje de Postgres en inglés) y trg_validar_juego_base (en español).
-	if (error.code === '23514') {
-		return json(
-			{ error: 'Una expansión necesita su juego base y un juego base no lleva uno.' },
-			{ status: 409 }
-		);
-	}
-
-	if (error.code === 'P0001') {
-		return json({ error: error.message }, { status: 409 });
-	}
-
-	console.error(`${contexto}:`, error);
-	return json({ error: 'Error interno del servidor' }, { status: 500 });
+	return respuestaErrorPostgres(error, contexto, mensajesInventario);
 }

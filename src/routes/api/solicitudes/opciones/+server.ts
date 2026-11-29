@@ -1,4 +1,5 @@
 import { obtenerOpcionesSolicitud } from '$lib/server/solicitudes';
+import { camposDeZod, respuestaError } from '$lib/server/respuestas';
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
@@ -13,13 +14,10 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	});
 
 	if (!validacion.success) {
-		return json(
-			{
-				message: 'El identificador del juego no es válido.',
-				issues: validacion.error.issues
-			},
-			{ status: 400 }
-		);
+		return respuestaError(400, 'El identificador del juego no es válido.', {
+			codigo: 'datos_invalidos',
+			campos: camposDeZod(validacion.error)
+		});
 	}
 
 	try {
@@ -28,9 +26,8 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	} catch (error) {
 		console.error('No se pudieron obtener las opciones de la solicitud:', error);
 
-		return json(
-			{ message: 'No se pudieron cargar las opciones de la solicitud.' },
-			{ status: 500 }
-		);
+		return respuestaError(500, 'No se pudieron cargar las opciones de la solicitud.', {
+			codigo: 'error_interno'
+		});
 	}
 };
