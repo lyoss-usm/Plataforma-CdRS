@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
 	import Icon from '$lib/components/Icon.svelte';
 	import Modal from '$lib/components/admin/primitives/Modal.svelte';
 	import StatusBadge from '$lib/components/admin/primitives/StatusBadge.svelte';
@@ -7,11 +6,8 @@
 	import FormField from '$lib/components/admin/primitives/FormField.svelte';
 	import TelefonoInput from '$lib/components/forms/TelefonoInput.svelte';
 	import { formatearRut } from '$lib/data/junta.svelte';
-	import { formatearTelefono } from '$lib/schemas';
-	import { notificaciones } from '$lib/stores/notificaciones.svelte';
-	import { dominiosCorreoInstitucional } from '$lib/schemas/sansano';
-	import type { StaffFila } from '$lib/schemas';
-	import type { SubmitFunction } from '@sveltejs/kit';
+	import { formatearTelefono, type StaffFila } from '$lib/schemas';
+	import { FichaStaff } from '$lib/stores/miembros.svelte';
 
 	interface Props {
 		ficha: StaffFila;
@@ -22,38 +18,10 @@
 		onclose: () => void;
 	}
 
-	type Modo = 'ver' | 'editar' | 'confirmar';
-	type Accion = 'baja' | 'eliminar' | null;
-	type CampoValidable = 'nombre' | 'telefono' | 'correo' | 'cargo';
-
 	let { ficha: sansano, cargos, permisos, puedeGestionar: gestiona, onclose }: Props = $props();
 
-	const formatoTelefono = /^\d{8}$/;
-	// Campo del formulario del servidor → campo local.
-	const campoLocal: Record<string, CampoValidable> = {
-		nombreSansano: 'nombre',
-		telefono: 'telefono',
-		correoInstitucional: 'correo',
-		idCargo: 'cargo'
-	};
-
-	let modo = $state<Modo>('ver');
-	let accion = $state<Accion>(null);
-	let errorGestion = $state<string | null>(null);
-	let enviando = $state(false);
-
-	let nombre = $state('');
-	let telefono = $state('');
-	let correo = $state('');
-	let cargoSeleccion = $state('');
-	let tocado = $state<Record<CampoValidable, boolean>>({
-		nombre: false,
-		telefono: false,
-		correo: false,
-		cargo: false
-	});
-	let intentoGuardado = $state(false);
-	let erroresServidor = $state<Partial<Record<CampoValidable, string>>>({});
+	// Se pasa como función: tras guardar se recarga la nómina y la ficha llega actualizada.
+	const ficha = new FichaStaff(() => sansano);
 
 	const itemsCargo = $derived(
 		cargos.map((c) => ({ value: String(c.idCargo), label: c.nombreCargo }))
@@ -89,145 +57,20 @@
 		return 'neutral';
 	}
 
-	function iniciarEdicion() {
-		nombre = sansano.nombreSansano;
-		telefono = String(sansano.telefono);
-		correo = sansano.correoInstitucional;
-		cargoSeleccion = sansano.idCargo === null ? '' : String(sansano.idCargo);
-		tocado = { nombre: false, telefono: false, correo: false, cargo: false };
-		intentoGuardado = false;
-		erroresServidor = {};
-		errorGestion = null;
-		modo = 'editar';
+	function guardar(evento: SubmitEvent) {
+		evento.preventDefault();
+		void ficha.guardar();
 	}
 
-	function marcarTocado(campo: CampoValidable) {
-		tocado[campo] = true;
+	async function confirmar(evento: SubmitEvent) {
+		evento.preventDefault();
+		if (await ficha.confirmar()) onclose();
 	}
-
-	function validarCampo(campo: CampoValidable): string | null {
-		switch (campo) {
-			case 'nombre':
-				return nombre.trim() === '' ? 'Ingresa el nombre del staff.' : null;
-			case 'telefono':
-				return telefono.trim() === ''
-					? 'Ingresa el teléfono.'
-					: !formatoTelefono.test(telefono.trim())
-						? 'Ingresa los 8 dígitos posteriores a +56 9.'
-						: null;
-			case 'correo': {
-				if (correo.trim() === '') {
-					return 'Ingresa el correo institucional.';
-				}
-
-				const dominio = correo.split('@').at(-1)?.toLowerCase();
-
-				if (!dominio || !dominiosCorreoInstitucional.some((permitido) => permitido === dominio)) {
-					return 'Usa un correo institucional USM (…@usm.cl).';
-				}
-
-				return null;
-			}
-			case 'cargo':
-				return cargoSeleccion === '' ? 'Selecciona un cargo.' : null;
-		}
-	}
-
-	function mostrarError(campo: CampoValidable, mensaje: string | null): string | null {
-		return (tocado[campo] || intentoGuardado ? mensaje : null) ?? erroresServidor[campo] ?? null;
-	}
-
-	const errores = $derived({
-		nombre: mostrarError('nombre', validarCampo('nombre')),
-		telefono: mostrarError('telefono', validarCampo('telefono')),
-		correo: mostrarError('correo', validarCampo('correo')),
-		cargo: mostrarError('cargo', validarCampo('cargo'))
-	});
-	const hayErrores = $derived(Object.values(errores).some(Boolean));
-
-	function pedirBaja() {
-		accion = 'baja';
-		errorGestion = null;
-		modo = 'confirmar';
-	}
-
-	function pedirEliminacion() {
-		accion = 'eliminar';
-		errorGestion = null;
-		modo = 'confirmar';
-	}
-
-	type Resultado = { ok: boolean; mensaje: string; errores: Record<string, string> };
-
-	// Los tres formularios (editar, baja, eliminar) comparten el manejo del resultado del servidor.
-	const alEditar: SubmitFunction = ({ formData, cancel }) => {
-		intentoGuardado = true;
-		erroresServidor = {};
-
-		if (hayErrores) {
-			cancel();
-			return;
-		}
-
-		formData.set('telefono', telefono.replace(/\D/g, ''));
-		enviando = true;
-
-		return async ({ result, update }) => {
-			enviando = false;
-
-			if (result.type === 'success') {
-				notificaciones.mostrar('success', 'Staff actualizado', (result.data as Resultado).mensaje);
-				modo = 'ver';
-				await update({ reset: false });
-			} else if (result.type === 'failure') {
-				const datos = result.data as Resultado;
-				erroresServidor = {};
-				for (const [campo, mensaje] of Object.entries(datos.errores)) {
-					const local = campoLocal[campo];
-					if (local) erroresServidor[local] = mensaje;
-				}
-				errorGestion = Object.keys(datos.errores).length ? null : datos.mensaje;
-			} else {
-				await update({ reset: false });
-			}
-		};
-	};
-
-	const alGestionar: SubmitFunction = () => {
-		enviando = true;
-
-		return async ({ result, update }) => {
-			enviando = false;
-
-			if (result.type === 'success') {
-				const datos = result.data as Resultado;
-				notificaciones.mostrar(
-					accion === 'baja' ? 'info' : 'success',
-					accion === 'baja' ? 'Staff dado de baja' : 'Registro eliminado',
-					datos.mensaje
-				);
-				await update({ reset: false });
-				onclose();
-			} else if (result.type === 'failure') {
-				errorGestion = (result.data as Resultado).mensaje;
-				modo = 'ver';
-			} else {
-				await update({ reset: false });
-			}
-		};
-	};
 </script>
 
 <Modal title={`Ficha de ${sansano.nombreSansano}`} size="lg" {onclose}>
-	{#if modo === 'confirmar'}
-		<form
-			id="ficha-gestion"
-			method="POST"
-			action={accion === 'baja' ? '?/baja' : '?/eliminar'}
-			use:enhance={alGestionar}
-			class="flex items-start gap-3"
-		>
-			<input type="hidden" name="rutSansano" value={sansano.rutSansano} />
+	{#if ficha.modo === 'confirmar'}
+		<form id="ficha-gestion" onsubmit={confirmar} class="flex items-start gap-3">
 			<span
 				class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-error/50 bg-error/15"
 			>
@@ -235,10 +78,10 @@
 			</span>
 			<div class="flex flex-col gap-1">
 				<p class="text-body-md font-medium text-on-surface">
-					{accion === 'baja' ? '¿Dar de baja al staff?' : '¿Eliminar el registro?'}
+					{ficha.accion === 'baja' ? '¿Dar de baja al staff?' : '¿Eliminar el registro?'}
 				</p>
 				<p class="text-body-md text-on-surface-variant">
-					{#if accion === 'baja'}
+					{#if ficha.accion === 'baja'}
 						Se quitará el cargo a
 						<span class="font-semibold text-on-surface">{sansano.nombreSansano}</span>. Deja de
 						operar los paneles pero su historial se conserva.
@@ -250,17 +93,8 @@
 				</p>
 			</div>
 		</form>
-	{:else if modo === 'editar'}
-		<form
-			id="ficha-editar"
-			method="POST"
-			action="?/editar"
-			novalidate
-			use:enhance={alEditar}
-			class="flex flex-col gap-4"
-		>
-			<input type="hidden" name="rutSansano" value={sansano.rutSansano} />
-			<input type="hidden" name="idCargo" value={cargoSeleccion} />
+	{:else if ficha.modo === 'editar'}
+		<form id="ficha-editar" onsubmit={guardar} novalidate class="flex flex-col gap-4">
 			<div class="rounded-base border border-glass-border p-4">
 				<p class="font-mono text-[10px] tracking-wider text-on-surface-variant/70 uppercase">
 					Identidad (no se edita)
@@ -272,67 +106,64 @@
 			</div>
 
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-				<FormField label="Nombre" htmlFor="staff-nombre" error={errores.nombre}>
+				<FormField label="Nombre" htmlFor="staff-nombre" error={ficha.errores.nombre}>
 					<input
 						id="staff-nombre"
 						name="nombreSansano"
 						type="text"
-						bind:value={nombre}
-						onblur={() => marcarTocado('nombre')}
-						aria-invalid={errores.nombre !== null}
-						aria-describedby={errores.nombre ? 'staff-nombre-error' : undefined}
-						class={errores.nombre ? claseInputInvalido : claseInputValido}
+						bind:value={ficha.nombre}
+						onblur={() => ficha.marcarTocado('nombre')}
+						aria-invalid={ficha.errores.nombre !== null}
+						aria-describedby={ficha.errores.nombre ? 'staff-nombre-error' : undefined}
+						class={ficha.errores.nombre ? claseInputInvalido : claseInputValido}
 					/>
 				</FormField>
 
-				<FormField label="Teléfono" htmlFor="staff-telefono" error={errores.telefono}>
+				<FormField label="Teléfono" htmlFor="staff-telefono" error={ficha.errores.telefono}>
 					<TelefonoInput
 						id="staff-telefono"
-						bind:value={telefono}
-						inputClass={errores.telefono ? claseInputInvalido : claseInputValido}
-						onblur={() => marcarTocado('telefono')}
-						invalid={errores.telefono !== null}
-						describedby={errores.telefono ? 'staff-telefono-error' : undefined}
+						bind:value={ficha.telefono}
+						inputClass={ficha.errores.telefono ? claseInputInvalido : claseInputValido}
+						onblur={() => ficha.marcarTocado('telefono')}
+						invalid={ficha.errores.telefono !== null}
+						describedby={ficha.errores.telefono ? 'staff-telefono-error' : undefined}
 					/>
 				</FormField>
 			</div>
 
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-				<FormField label="Correo institucional" htmlFor="staff-correo" error={errores.correo}>
+				<FormField label="Correo institucional" htmlFor="staff-correo" error={ficha.errores.correo}>
 					<input
 						id="staff-correo"
 						name="correoInstitucional"
 						type="email"
-						bind:value={correo}
-						onblur={() => marcarTocado('correo')}
-						aria-invalid={errores.correo !== null}
-						aria-describedby={errores.correo ? 'staff-correo-error' : undefined}
-						class={errores.correo ? claseInputInvalido : claseInputValido}
+						bind:value={ficha.correo}
+						onblur={() => ficha.marcarTocado('correo')}
+						aria-invalid={ficha.errores.correo !== null}
+						aria-describedby={ficha.errores.correo ? 'staff-correo-error' : undefined}
+						class={ficha.errores.correo ? claseInputInvalido : claseInputValido}
 					/>
 				</FormField>
 
-				<FormField label="Cargo" htmlFor="staff-cargo" error={errores.cargo}>
+				<FormField label="Cargo" htmlFor="staff-cargo" error={ficha.errores.cargo}>
 					<div class="[&>div]:w-full">
 						<Dropdown
 							items={itemsCargo}
-							value={cargoSeleccion}
-							onchange={(valor) => {
-								cargoSeleccion = valor;
-								marcarTocado('cargo');
-							}}
+							value={ficha.cargoSeleccion}
+							onchange={(valor) => ficha.elegirCargo(valor)}
 							placeholder="Seleccionar cargo"
 						/>
 					</div>
 				</FormField>
 			</div>
 
-			{#if errorGestion}
+			{#if ficha.errorGestion}
 				<p
 					class="text-body-sm flex items-start gap-2 rounded-base border border-error/40 bg-error/15 p-3 text-error"
 					role="alert"
 				>
 					<Icon name="circle-alert" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-					<span>{errorGestion}</span>
+					<span>{ficha.errorGestion}</span>
 				</p>
 			{/if}
 		</form>
@@ -434,13 +265,13 @@
 
 			{#if gestiona}
 				<div class="flex flex-wrap items-center gap-2 border-t border-glass-border pt-4">
-					<button type="button" onclick={pedirBaja} class={claseBotonBaja}>
+					<button type="button" onclick={() => ficha.pedirBaja()} class={claseBotonBaja}>
 						<Icon name="user-plus" class="h-3.5 w-3.5" strokeWidth={2} />
 						Dar de baja
 					</button>
 					<button
 						type="button"
-						onclick={pedirEliminacion}
+						onclick={() => ficha.pedirEliminacion()}
 						class="inline-flex cursor-pointer items-center gap-2 rounded-base border border-error/50 bg-error/15 px-3 py-1.5 font-mono text-xs tracking-wider text-error uppercase transition hover:bg-error/25"
 					>
 						<Icon name="trash-2" class="h-3.5 w-3.5" strokeWidth={2} />
@@ -449,56 +280,56 @@
 				</div>
 			{/if}
 
-			{#if errorGestion}
+			{#if ficha.errorGestion}
 				<p
 					class="text-body-sm flex items-start gap-2 rounded-base border border-error/40 bg-error/15 p-3 text-error"
 					role="alert"
 				>
 					<Icon name="circle-alert" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-					<span>{errorGestion}</span>
+					<span>{ficha.errorGestion}</span>
 				</p>
 			{/if}
 		</div>
 	{/if}
 
 	{#snippet footer()}
-		{#if modo === 'ver'}
+		{#if ficha.modo === 'ver'}
 			<button type="button" onclick={onclose} class={claseBotonSecundario}>Cerrar</button>
 			{#if gestiona}
-				<button type="button" onclick={iniciarEdicion} class={claseBotonPrimario}>
+				<button type="button" onclick={() => ficha.iniciarEdicion()} class={claseBotonPrimario}>
 					<Icon name="pencil" class="h-4 w-4" strokeWidth={2} />
 					Editar datos y cargo
 				</button>
 			{/if}
-		{:else if modo === 'editar'}
-			<button
-				type="button"
-				onclick={() => {
-					modo = 'ver';
-					errorGestion = null;
-				}}
-				class={claseBotonSecundario}
-			>
+		{:else if ficha.modo === 'editar'}
+			<button type="button" onclick={() => ficha.cancelarEdicion()} class={claseBotonSecundario}>
 				Cancelar
 			</button>
-			<button type="submit" form="ficha-editar" disabled={enviando} class={claseBotonPrimario}>
+			<button
+				type="submit"
+				form="ficha-editar"
+				disabled={ficha.enviando}
+				class={claseBotonPrimario}
+			>
 				<Icon name="check" class="h-4 w-4" strokeWidth={2} />
-				{enviando ? 'Guardando…' : 'Guardar cambios'}
+				{ficha.enviando ? 'Guardando…' : 'Guardar cambios'}
 			</button>
 		{:else}
 			<button
 				type="button"
-				onclick={() => {
-					modo = 'ver';
-					accion = null;
-				}}
+				onclick={() => ficha.cancelarConfirmacion()}
 				class={claseBotonSecundario}
 			>
 				Cancelar
 			</button>
-			<button type="submit" form="ficha-gestion" disabled={enviando} class={claseBotonPeligro}>
+			<button
+				type="submit"
+				form="ficha-gestion"
+				disabled={ficha.enviando}
+				class={claseBotonPeligro}
+			>
 				<Icon name="check" class="h-4 w-4" strokeWidth={2} />
-				{enviando ? 'Procesando…' : 'Confirmar'}
+				{ficha.enviando ? 'Procesando…' : 'Confirmar'}
 			</button>
 		{/if}
 	{/snippet}

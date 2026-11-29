@@ -52,13 +52,14 @@ function fallo(status: number, codigo: CodigoCliente): Fallo {
 }
 
 /**
- * Cuerpo de error de los endpoints. Admin responde `{ error, detalles }` (`leerCuerpo`); los
- * públicos de `/api/*` aún responden `{ message, issues, field }` hasta unificarlos.
+ * Cuerpo de error de los endpoints: `{ error, campos }` (miembros), `{ error, detalles }`
+ * (`leerCuerpo`) o, en los públicos de `/api/*`, `{ message, issues, field }` hasta unificarlos.
  */
 interface CuerpoError {
 	error?: unknown;
 	message?: unknown;
 	codigo?: unknown;
+	campos?: unknown;
 	detalles?: unknown;
 	issues?: unknown;
 	field?: unknown;
@@ -66,12 +67,16 @@ interface CuerpoError {
 
 const esTexto = (valor: unknown): valor is string => typeof valor === 'string' && valor !== '';
 
-/** Primer mensaje por campo, desde `field`, `issues` (zod) o `detalles` (zod aplanado). */
+/** Primer mensaje por campo, desde `campos`, `field`, `issues` (zod) o `detalles` (zod aplanado). */
 function camposDeError(cuerpo: CuerpoError): Record<string, string> | undefined {
 	const campos: Record<string, string> = {};
 	const agregar = (campo: unknown, mensaje: unknown) => {
 		if (esTexto(campo) && esTexto(mensaje) && !(campo in campos)) campos[campo] = mensaje;
 	};
+
+	if (cuerpo.campos && typeof cuerpo.campos === 'object') {
+		for (const [campo, mensaje] of Object.entries(cuerpo.campos)) agregar(campo, mensaje);
+	}
 
 	agregar(cuerpo.field, cuerpo.message);
 

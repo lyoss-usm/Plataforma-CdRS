@@ -63,3 +63,6 @@ export const invitarStaffSchema = z.object({
 export type InvitarStaffDto = z.infer<typeof invitarStaffSchema>;
 
 export const rutStaffSchema = z.object({ rutSansano: rutSchema });
+
+/** Respuesta de las acciones de `/admin/miembros/staff/*`. */
+export const gestionStaffRespuestaSchema = z.object({ mensaje: z.string() });
