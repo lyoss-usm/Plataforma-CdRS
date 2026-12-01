@@ -1,0 +1,103 @@
+# CI de verificación (#36): las mismas verificaciones que AGENTS.md pide al terminar una tarea.
+# Corre en todas las PRs, sin `paths-ignore`: si un check es obligatorio en el ruleset y el workflow
+# no arranca, la PR queda esperando un check que nunca llega (wiki § Operación y Despliegue).
+# Los tests con base de datos levantan Supabase local en el runner: sin secretos ni proyecto en la nube.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un push nuevo a la misma PR o rama cancela la corrida anterior.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    name: ${{ matrix.nombre }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nombre: check
+            comando: pnpm check
+          - nombre: lint
+            comando: pnpm lint
+          - nombre: build
+            comando: pnpm build
+          - nombre: tests sin DB
+            comando: make test-schemas && make test-seed
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # La versión de pnpm sale de `packageManager` en package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # `prepare` corre `svelte-kit sync`, que genera los tipos de `.svelte-kit/`.
+      - run: pnpm install --frozen-lockfile
+
+      - run: ${{ matrix.comando }}
+
+  verificar-db:
+    name: tests con DB
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # También instala la CLI de Supabase fijada en devDependencies (`pnpm exec supabase`).
+      - run: pnpm install --frozen-lockfile
+
+      # Postgres con las migraciones y `seed.sql` (cuentas dev.*), Auth y Storage (pgTAP escribe en
+      # `auth.users` y `storage.objects`) y la API (Kong + PostgREST) para test-auth.
+      - name: Levantar Supabase local
+        run: >-
+          pnpm exec supabase start
+          -x postgres-meta,studio,realtime,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
+
+      # El .env de `make init`, con las claves de esta instancia local (son las de demo de la CLI,
+      # no secretos).
+      - name: Crear .env
+        run: |
+          grep -vE '^(SUPABASE_URL|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL)=' .env.example > .env
+          pnpm exec supabase status -o env \
+            --override-name api.url=SUPABASE_URL \
+            --override-name auth.anon_key=SUPABASE_ANON_KEY \
+            --override-name auth.service_role_key=SUPABASE_SERVICE_ROLE_KEY \
+            --override-name db.url=DATABASE_URL \
+            | grep -E '^(SUPABASE_URL|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL)=' >> .env
+          test "$(grep -cE '^(SUPABASE_URL|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL)=' .env)" -eq 4
+
+      - name: make test-db
+        run: make test-db
+
+      - name: make test-seed-integration
+        run: make test-seed-integration
+
+      # Build real + `vite preview`: guard de /admin, 403 por rol y sesión, además de la API.
+      - name: make test-auth
+        run: make test-auth
