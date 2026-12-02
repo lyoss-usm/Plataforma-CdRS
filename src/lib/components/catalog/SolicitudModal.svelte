@@ -1,151 +1,30 @@
 <script lang="ts">
 	import { Check, X } from '@lucide/svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import IdentificadorInput from '$lib/components/forms/IdentificadorInput.svelte';
 	import TelefonoInput from '$lib/components/forms/TelefonoInput.svelte';
-	import {
-		BLOQUES_RETIRO,
-		crearSolicitudWebSchema,
-		LARGO_ROL,
-		LARGO_RUT,
-		opcionesSolicitudWebSchema,
-		respuestaErrorSolicitudWebSchema,
-		solicitudWebCreadaSchema,
-		type BloqueRetiro,
-		type CatalogGame,
-		type OpcionesSolicitudWeb
-	} from '$lib/schemas';
+	import { BLOQUES_RETIRO, LARGO_ROL, LARGO_RUT, type CatalogGame } from '$lib/schemas';
+	import { SolicitudWeb } from '$lib/stores/solicitudWeb.svelte';
 
 	interface Props {
 		juego: CatalogGame;
 		onclose?: () => void;
 	}
 
-	type CampoValidable =
-		| 'nombreSansano'
-		| 'rut'
-		| 'rol'
-		| 'correoInstitucional'
-		| 'telefono'
-		| 'idJuegoExpansion'
-		| 'bloqueRetiro'
-		| 'aceptaTerminos';
-
-	const camposValidables = new Set<CampoValidable>([
-		'nombreSansano',
-		'rut',
-		'rol',
-		'correoInstitucional',
-		'telefono',
-		'idJuegoExpansion',
-		'bloqueRetiro',
-		'aceptaTerminos'
-	]);
-
 	let { juego, onclose }: Props = $props();
 
-	let nombreSansano = $state('');
-	let rut = $state('');
-	let rol = $state('');
-	let correoInstitucional = $state('');
-	let telefono = $state('');
-	let idJuegoExpansion = $state('');
-	let bloqueRetiro = $state<BloqueRetiro | ''>('');
-	let aceptaTerminos = $state(false);
-
-	let opciones = $state<OpcionesSolicitudWeb | null>(null);
-	let cargandoOpciones = $state(true);
-	let errorOpciones = $state<string | null>(null);
-	let terminos = $state('');
-	let cargandoTerminos = $state(true);
-	let errorTerminos = $state<string | null>(null);
-	let erroresServidor = $state<Partial<Record<CampoValidable, string>>>({});
-	let errorGeneral = $state<string | null>(null);
-	let intentoEnvio = $state(false);
-	let enviando = $state(false);
-	let enviado = $state(false);
-	let controladorOpciones: AbortController | null = null;
-	let controladorTerminos: AbortController | null = null;
-
-	let tocado = $state<Record<CampoValidable, boolean>>({
-		nombreSansano: false,
-		rut: false,
-		rol: false,
-		correoInstitucional: false,
-		telefono: false,
-		idJuegoExpansion: false,
-		bloqueRetiro: false,
-		aceptaTerminos: false
-	});
+	const solicitud = new SolicitudWeb(untrack(() => juego));
 
 	const claseInput =
 		'w-full rounded-base border bg-surface-container-lowest px-4 py-2.5 text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/70 focus:border-primary/50 disabled:cursor-not-allowed disabled:opacity-60';
 	const claseInputValido = `${claseInput} border-glass-border`;
 	const claseInputInvalido = `${claseInput} border-error`;
 
-	function datosFormulario() {
-		return {
-			idJuego: juego.idJuego,
-			idJuegoExpansion,
-			nombreSansano,
-			rut,
-			rol,
-			telefono,
-			correoInstitucional,
-			bloqueRetiro,
-			aceptaTerminos: aceptaTerminos ? 'on' : undefined
-		};
-	}
-
-	const validacionFormulario = $derived.by(() =>
-		crearSolicitudWebSchema().safeParse(datosFormulario())
-	);
-
-	const erroresLocales = $derived.by(() => {
-		const mensajes: Partial<Record<CampoValidable, string>> = {};
-
-		if (!validacionFormulario.success) {
-			for (const issue of validacionFormulario.error.issues) {
-				const campo = issue.path[0];
-
-				if (typeof campo === 'string' && esCampoValidable(campo) && !mensajes[campo]) {
-					mensajes[campo] = issue.message;
-				}
-			}
-		}
-
-		return mensajes;
-	});
-
-	const errores = $derived.by(() => {
-		const visibles: Partial<Record<CampoValidable, string>> = {};
-
-		for (const campo of camposValidables) {
-			if (tocado[campo] || intentoEnvio) {
-				visibles[campo] = erroresServidor[campo] ?? erroresLocales[campo];
-			}
-		}
-
-		return visibles;
-	});
-
-	const terminosDisponibles = $derived(
-		!cargandoTerminos && errorTerminos === null && terminos !== ''
-	);
-
 	onMount(() => {
-		void cargarOpciones();
-		void cargarTerminos();
+		solicitud.iniciar();
 
-		return () => {
-			controladorOpciones?.abort();
-			controladorTerminos?.abort();
-		};
+		return () => solicitud.destruir();
 	});
-
-	function esCampoValidable(valor: string): valor is CampoValidable {
-		return camposValidables.has(valor as CampoValidable);
-	}
 
 	function enfocarModal(nodo: HTMLElement) {
 		nodo.focus();
@@ -155,166 +34,9 @@
 		onclose?.();
 	}
 
-	function marcarTocado(campo: CampoValidable) {
-		tocado[campo] = true;
-	}
-
-	function limpiarError(campo: CampoValidable) {
-		if (erroresServidor[campo]) {
-			const restantes = { ...erroresServidor };
-			delete restantes[campo];
-			erroresServidor = restantes;
-		}
-	}
-
-	async function leerRespuesta(response: Response): Promise<unknown> {
-		try {
-			return await response.json();
-		} catch {
-			return null;
-		}
-	}
-
-	async function cargarOpciones() {
-		controladorOpciones?.abort();
-		const controlador = new AbortController();
-		controladorOpciones = controlador;
-		cargandoOpciones = true;
-		errorOpciones = null;
-
-		try {
-			const response = await fetch(`/api/solicitudes/opciones?idJuego=${juego.idJuego}`, {
-				signal: controlador.signal
-			});
-			const cuerpo = await leerRespuesta(response);
-
-			if (!response.ok) {
-				throw new Error('El servidor rechazó la consulta de opciones.');
-			}
-
-			opciones = opcionesSolicitudWebSchema.parse(cuerpo);
-		} catch (error) {
-			if (controlador.signal.aborted) {
-				return;
-			}
-
-			console.error('No se pudieron cargar las opciones de solicitud:', error);
-			opciones = null;
-			errorOpciones = 'No pudimos cargar las fechas y expansiones disponibles.';
-		} finally {
-			if (controladorOpciones === controlador) {
-				controladorOpciones = null;
-				cargandoOpciones = false;
-			}
-		}
-	}
-
-	async function cargarTerminos() {
-		controladorTerminos?.abort();
-		const controlador = new AbortController();
-		controladorTerminos = controlador;
-		cargandoTerminos = true;
-		errorTerminos = null;
-		terminos = '';
-		aceptaTerminos = false;
-
-		try {
-			const response = await fetch('/legal/terminos-y-condiciones.html', {
-				signal: controlador.signal,
-				cache: 'no-cache'
-			});
-
-			if (!response.ok) {
-				throw new Error(`No se pudieron cargar los términos: HTTP ${response.status}.`);
-			}
-
-			const contenido = (await response.text()).trim();
-
-			if (contenido === '') {
-				throw new Error('El archivo de términos y condiciones está vacío.');
-			}
-
-			terminos = contenido;
-		} catch (error) {
-			if (controlador.signal.aborted) {
-				return;
-			}
-
-			console.error('No se pudieron cargar los términos y condiciones:', error);
-			errorTerminos = 'No pudimos cargar los términos y condiciones.';
-		} finally {
-			if (controladorTerminos === controlador) {
-				controladorTerminos = null;
-				cargandoTerminos = false;
-			}
-		}
-	}
-
-	function aplicarErroresServidor(cuerpo: unknown) {
-		const validacion = respuestaErrorSolicitudWebSchema.safeParse(cuerpo);
-
-		if (!validacion.success) {
-			errorGeneral = 'No pudimos registrar la solicitud. Inténtalo nuevamente.';
-			return;
-		}
-
-		errorGeneral = validacion.data.message;
-
-		if (validacion.data.field && esCampoValidable(validacion.data.field)) {
-			erroresServidor[validacion.data.field] = validacion.data.message;
-		}
-
-		for (const issue of validacion.data.issues ?? []) {
-			const campo = issue.path[0];
-
-			if (typeof campo === 'string' && esCampoValidable(campo) && !erroresServidor[campo]) {
-				erroresServidor[campo] = issue.message;
-			}
-		}
-	}
-
-	async function enviar(evento: SubmitEvent) {
+	function enviar(evento: SubmitEvent) {
 		evento.preventDefault();
-
-		if (enviando || !(evento.currentTarget instanceof HTMLFormElement)) {
-			return;
-		}
-
-		intentoEnvio = true;
-		erroresServidor = {};
-		errorGeneral = null;
-
-		if (!validacionFormulario.success) {
-			return;
-		}
-
-		enviando = true;
-
-		try {
-			const response = await fetch('/api/solicitudes', {
-				method: 'POST',
-				body: new FormData(evento.currentTarget)
-			});
-			const cuerpo = await leerRespuesta(response);
-
-			if (!response.ok) {
-				aplicarErroresServidor(cuerpo);
-				return;
-			}
-
-			const solicitudCreada = solicitudWebCreadaSchema.safeParse(cuerpo);
-
-			if (!solicitudCreada.success) {
-				throw new Error('La respuesta de creación no tiene el formato esperado.');
-			}
-
-			enviado = true;
-		} catch (error) {
-			console.error('No se pudo enviar la solicitud:', error);
-			errorGeneral = 'No pudimos registrar la solicitud. Inténtalo nuevamente.';
-		} finally {
-			enviando = false;
-		}
+		void solicitud.enviar();
 	}
 
 	function detalleJuego(): string {
@@ -372,7 +94,7 @@
 			<X class="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
 		</button>
 
-		{#if enviado}
+		{#if solicitud.enviado}
 			<div class="flex flex-col items-center gap-3 py-6 text-center">
 				<div
 					class="flex h-14 w-14 items-center justify-center rounded-full border border-primary/50 bg-primary/15"
@@ -432,15 +154,15 @@
 				</div>
 			</div>
 
-			{#if errorOpciones}
+			{#if solicitud.errorOpciones}
 				<div
 					class="mb-4 rounded-base border border-error/40 bg-error-container/20 p-4"
 					role="alert"
 				>
-					<p class="text-body-sm text-on-surface">{errorOpciones}</p>
+					<p class="text-body-sm text-on-surface">{solicitud.errorOpciones}</p>
 					<button
 						type="button"
-						onclick={cargarOpciones}
+						onclick={() => solicitud.cargarOpciones()}
 						class="mt-2 cursor-pointer font-semibold text-primary hover:underline"
 					>
 						Reintentar
@@ -463,17 +185,19 @@
 						type="text"
 						autocomplete="name"
 						maxlength="120"
-						bind:value={nombreSansano}
-						oninput={() => limpiarError('nombreSansano')}
-						onblur={() => marcarTocado('nombreSansano')}
+						bind:value={solicitud.nombreSansano}
+						oninput={() => solicitud.limpiarError('nombreSansano')}
+						onblur={() => solicitud.marcarTocado('nombreSansano')}
 						placeholder="Tu nombre completo"
-						aria-invalid={errores.nombreSansano !== undefined}
-						aria-describedby={errores.nombreSansano ? 'solicitud-nombre-error' : undefined}
-						class={errores.nombreSansano ? claseInputInvalido : claseInputValido}
+						aria-invalid={solicitud.errores.nombreSansano !== undefined}
+						aria-describedby={solicitud.errores.nombreSansano
+							? 'solicitud-nombre-error'
+							: undefined}
+						class={solicitud.errores.nombreSansano ? claseInputInvalido : claseInputValido}
 					/>
-					{#if errores.nombreSansano}
+					{#if solicitud.errores.nombreSansano}
 						<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-nombre-error">
-							{errores.nombreSansano}
+							{solicitud.errores.nombreSansano}
 						</p>
 					{/if}
 				</div>
@@ -489,18 +213,18 @@
 							<IdentificadorInput
 								id="solicitud-rut"
 								name="rut"
-								bind:value={rut}
+								bind:value={solicitud.rut}
 								largoMaximo={LARGO_RUT}
-								oninput={() => limpiarError('rut')}
-								onblur={() => marcarTocado('rut')}
+								oninput={() => solicitud.limpiarError('rut')}
+								onblur={() => solicitud.marcarTocado('rut')}
 								placeholder="12345678-9"
-								aria-invalid={errores.rut !== undefined}
-								aria-describedby={errores.rut ? 'solicitud-rut-error' : undefined}
-								class={errores.rut ? claseInputInvalido : claseInputValido}
+								aria-invalid={solicitud.errores.rut !== undefined}
+								aria-describedby={solicitud.errores.rut ? 'solicitud-rut-error' : undefined}
+								class={solicitud.errores.rut ? claseInputInvalido : claseInputValido}
 							/>
-							{#if errores.rut}
+							{#if solicitud.errores.rut}
 								<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-rut-error">
-									{errores.rut}
+									{solicitud.errores.rut}
 								</p>
 							{/if}
 						</div>
@@ -514,18 +238,18 @@
 							<IdentificadorInput
 								id="solicitud-rol"
 								name="rol"
-								bind:value={rol}
+								bind:value={solicitud.rol}
 								largoMaximo={LARGO_ROL}
-								oninput={() => limpiarError('rol')}
-								onblur={() => marcarTocado('rol')}
+								oninput={() => solicitud.limpiarError('rol')}
+								onblur={() => solicitud.marcarTocado('rol')}
 								placeholder="202012345-4"
-								aria-invalid={errores.rol !== undefined}
-								aria-describedby={errores.rol ? 'solicitud-rol-error' : undefined}
-								class={errores.rol ? claseInputInvalido : claseInputValido}
+								aria-invalid={solicitud.errores.rol !== undefined}
+								aria-describedby={solicitud.errores.rol ? 'solicitud-rol-error' : undefined}
+								class={solicitud.errores.rol ? claseInputInvalido : claseInputValido}
 							/>
-							{#if errores.rol}
+							{#if solicitud.errores.rol}
 								<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-rol-error">
-									{errores.rol}
+									{solicitud.errores.rol}
 								</p>
 							{/if}
 						</div>
@@ -543,17 +267,19 @@
 						name="correoInstitucional"
 						type="email"
 						autocomplete="email"
-						bind:value={correoInstitucional}
-						oninput={() => limpiarError('correoInstitucional')}
-						onblur={() => marcarTocado('correoInstitucional')}
+						bind:value={solicitud.correoInstitucional}
+						oninput={() => solicitud.limpiarError('correoInstitucional')}
+						onblur={() => solicitud.marcarTocado('correoInstitucional')}
 						placeholder="correo@usm.cl"
-						aria-invalid={errores.correoInstitucional !== undefined}
-						aria-describedby={errores.correoInstitucional ? 'solicitud-correo-error' : undefined}
-						class={errores.correoInstitucional ? claseInputInvalido : claseInputValido}
+						aria-invalid={solicitud.errores.correoInstitucional !== undefined}
+						aria-describedby={solicitud.errores.correoInstitucional
+							? 'solicitud-correo-error'
+							: undefined}
+						class={solicitud.errores.correoInstitucional ? claseInputInvalido : claseInputValido}
 					/>
-					{#if errores.correoInstitucional}
+					{#if solicitud.errores.correoInstitucional}
 						<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-correo-error">
-							{errores.correoInstitucional}
+							{solicitud.errores.correoInstitucional}
 						</p>
 					{/if}
 				</div>
@@ -566,16 +292,16 @@
 					>
 					<TelefonoInput
 						id="solicitud-telefono"
-						bind:value={telefono}
-						inputClass={errores.telefono ? claseInputInvalido : claseInputValido}
-						oninput={() => limpiarError('telefono')}
-						onblur={() => marcarTocado('telefono')}
-						invalid={errores.telefono !== undefined}
-						describedby={errores.telefono ? 'solicitud-telefono-error' : undefined}
+						bind:value={solicitud.telefono}
+						inputClass={solicitud.errores.telefono ? claseInputInvalido : claseInputValido}
+						oninput={() => solicitud.limpiarError('telefono')}
+						onblur={() => solicitud.marcarTocado('telefono')}
+						invalid={solicitud.errores.telefono !== undefined}
+						describedby={solicitud.errores.telefono ? 'solicitud-telefono-error' : undefined}
 					/>
-					{#if errores.telefono}
+					{#if solicitud.errores.telefono}
 						<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-telefono-error">
-							{errores.telefono}
+							{solicitud.errores.telefono}
 						</p>
 					{/if}
 				</div>
@@ -589,30 +315,34 @@
 					<select
 						id="solicitud-expansion"
 						name="idJuegoExpansion"
-						bind:value={idJuegoExpansion}
+						bind:value={solicitud.idJuegoExpansion}
 						onchange={() => {
-							marcarTocado('idJuegoExpansion');
-							limpiarError('idJuegoExpansion');
+							solicitud.marcarTocado('idJuegoExpansion');
+							solicitud.limpiarError('idJuegoExpansion');
 						}}
-						disabled={cargandoOpciones || opciones === null || opciones.expansiones.length === 0}
-						aria-invalid={errores.idJuegoExpansion !== undefined}
-						aria-describedby={errores.idJuegoExpansion ? 'solicitud-expansion-error' : undefined}
-						class={errores.idJuegoExpansion ? claseInputInvalido : claseInputValido}
+						disabled={solicitud.cargandoOpciones ||
+							solicitud.opciones === null ||
+							solicitud.opciones.expansiones.length === 0}
+						aria-invalid={solicitud.errores.idJuegoExpansion !== undefined}
+						aria-describedby={solicitud.errores.idJuegoExpansion
+							? 'solicitud-expansion-error'
+							: undefined}
+						class={solicitud.errores.idJuegoExpansion ? claseInputInvalido : claseInputValido}
 					>
 						<option value=""
-							>{cargandoOpciones
+							>{solicitud.cargandoOpciones
 								? 'Cargando expansiones…'
-								: opciones?.expansiones.length
+								: solicitud.opciones?.expansiones.length
 									? 'Sin expansión'
 									: 'No hay expansiones disponibles'}</option
 						>
-						{#each opciones?.expansiones ?? [] as expansion (expansion.idJuego)}
+						{#each solicitud.opciones?.expansiones ?? [] as expansion (expansion.idJuego)}
 							<option value={expansion.idJuego}>{expansion.nombreJuego}</option>
 						{/each}
 					</select>
-					{#if errores.idJuegoExpansion}
+					{#if solicitud.errores.idJuegoExpansion}
 						<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-expansion-error">
-							{errores.idJuegoExpansion}
+							{solicitud.errores.idJuegoExpansion}
 						</p>
 					{/if}
 				</div>
@@ -629,13 +359,13 @@
 						class="grid grid-cols-1 gap-2 sm:grid-cols-2"
 						role="radiogroup"
 						aria-labelledby="solicitud-bloque-leyenda"
-						aria-invalid={errores.bloqueRetiro !== undefined}
-						aria-describedby={errores.bloqueRetiro ? 'solicitud-bloque-error' : undefined}
+						aria-invalid={solicitud.errores.bloqueRetiro !== undefined}
+						aria-describedby={solicitud.errores.bloqueRetiro ? 'solicitud-bloque-error' : undefined}
 					>
 						{#each BLOQUES_RETIRO as bloque (bloque.valor)}
 							<label
 								class={`text-body-sm flex cursor-pointer items-start gap-3 rounded-base border px-4 py-3 transition ${
-									bloqueRetiro === bloque.valor
+									solicitud.bloqueRetiro === bloque.valor
 										? 'border-primary/60 bg-primary/10 text-on-surface'
 										: 'border-glass-border bg-surface-container-lowest text-on-surface-variant hover:border-primary/40'
 								}`}
@@ -644,12 +374,12 @@
 									type="radio"
 									name="bloqueRetiro"
 									value={bloque.valor}
-									bind:group={bloqueRetiro}
+									bind:group={solicitud.bloqueRetiro}
 									onchange={() => {
-										marcarTocado('bloqueRetiro');
-										limpiarError('bloqueRetiro');
+										solicitud.marcarTocado('bloqueRetiro');
+										solicitud.limpiarError('bloqueRetiro');
 									}}
-									disabled={cargandoOpciones || opciones === null}
+									disabled={solicitud.cargandoOpciones || solicitud.opciones === null}
 									class="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-primary"
 								/>
 								<span>{bloque.etiqueta}</span>
@@ -657,16 +387,16 @@
 						{/each}
 					</div>
 
-					{#if errores.bloqueRetiro}
+					{#if solicitud.errores.bloqueRetiro}
 						<p class="text-body-sm mt-0.5 font-medium text-error" id="solicitud-bloque-error">
-							{errores.bloqueRetiro}
+							{solicitud.errores.bloqueRetiro}
 						</p>
 					{/if}
 				</fieldset>
 
 				<details
 					class="rounded-base border border-glass-border bg-surface-container-lowest px-4"
-					aria-busy={cargandoTerminos}
+					aria-busy={solicitud.cargandoTerminos}
 				>
 					<summary
 						class="cursor-pointer py-3 font-mono text-label-md tracking-wider text-on-surface-variant uppercase select-none hover:text-on-surface"
@@ -674,14 +404,14 @@
 					>
 
 					<div class="pb-4">
-						{#if cargandoTerminos}
+						{#if solicitud.cargandoTerminos}
 							<p class="text-body-sm text-on-surface-variant" role="status">Cargando términos…</p>
-						{:else if errorTerminos}
+						{:else if solicitud.errorTerminos}
 							<div role="alert">
-								<p class="text-body-sm text-error">{errorTerminos}</p>
+								<p class="text-body-sm text-error">{solicitud.errorTerminos}</p>
 								<button
 									type="button"
-									onclick={cargarTerminos}
+									onclick={() => solicitud.cargarTerminos()}
 									class="text-body-sm mt-2 cursor-pointer font-semibold text-primary hover:underline"
 								>
 									Reintentar
@@ -693,7 +423,7 @@
 								class="text-body-sm text-on-surface-variant [&_h3]:mb-4 [&_h3]:text-body-lg [&_h3]:font-semibold [&_h3]:text-on-surface [&_li]:pl-1 [&_ol]:mb-4 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-6 [&_strong]:font-semibold [&_strong]:text-on-surface [&_ul]:mb-4 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-6"
 							>
 								<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-								{@html terminos}
+								{@html solicitud.terminos}
 							</div>
 						{/if}
 					</div>
@@ -704,41 +434,46 @@
 						<input
 							name="aceptaTerminos"
 							type="checkbox"
-							bind:checked={aceptaTerminos}
-							disabled={!terminosDisponibles}
+							bind:checked={solicitud.aceptaTerminos}
+							disabled={!solicitud.terminosDisponibles}
 							onchange={() => {
-								marcarTocado('aceptaTerminos');
-								limpiarError('aceptaTerminos');
+								solicitud.marcarTocado('aceptaTerminos');
+								solicitud.limpiarError('aceptaTerminos');
 							}}
-							aria-invalid={errores.aceptaTerminos !== undefined}
-							aria-describedby={errores.aceptaTerminos ? 'solicitud-terminos-error' : undefined}
+							aria-invalid={solicitud.errores.aceptaTerminos !== undefined}
+							aria-describedby={solicitud.errores.aceptaTerminos
+								? 'solicitud-terminos-error'
+								: undefined}
 							class="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-60"
 						/>
 						<span>He leído y acepto los términos y condiciones del préstamo.</span>
 					</label>
-					{#if errores.aceptaTerminos}
+					{#if solicitud.errores.aceptaTerminos}
 						<p class="text-body-sm mt-1 font-medium text-error" id="solicitud-terminos-error">
-							{errores.aceptaTerminos}
+							{solicitud.errores.aceptaTerminos}
 						</p>
 					{/if}
 				</div>
 
-				{#if errorGeneral}
+				{#if solicitud.errorGeneral}
 					<p
 						class="text-body-sm rounded-base border border-error/40 bg-error-container/20 p-3 text-error"
 						role="alert"
 					>
-						{errorGeneral}
+						{solicitud.errorGeneral}
 					</p>
 				{/if}
 
 				<button
 					type="submit"
-					disabled={cargandoOpciones || opciones === null || !terminosDisponibles || enviando}
-					aria-busy={enviando}
+					disabled={solicitud.cargandoOpciones ||
+						solicitud.opciones === null ||
+						!solicitud.terminosDisponibles ||
+						solicitud.enviando}
+					aria-busy={solicitud.enviando}
 					class="mt-1 flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-2.5 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-primary/10"
 				>
-					{enviando ? 'Enviando…' : 'Enviar solicitud'}
+					{solicitud.enviando ? 'Enviando…' : 'Enviar solicitud'}
 				</button>
 			</form>
 		{/if}

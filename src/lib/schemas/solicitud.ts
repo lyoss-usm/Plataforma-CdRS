@@ -161,6 +161,8 @@ export function crearSolicitudWebSchema() {
 }
 
 export type SolicitudWebInput = z.input<ReturnType<typeof crearSolicitudWebSchema>>;
+/** Valores crudos del formulario (lo que viaja en el `FormData`), antes de validar. */
+export type DatosFormularioSolicitud = Record<keyof SolicitudWebInput, string | number | undefined>;
 export type SolicitudWebData = z.output<ReturnType<typeof crearSolicitudWebSchema>>;
 
 export const fechaRetiroDisponibleSchema = z.object({
@@ -184,17 +186,3 @@ export const solicitudWebCreadaSchema = z.object({
 	idSolicitud: integerIdSchema
 });
 export type SolicitudWebCreada = z.infer<typeof solicitudWebCreadaSchema>;
-
-export const respuestaErrorSolicitudWebSchema = z.object({
-	message: z.string().min(1),
-	field: z.string().optional(),
-	issues: z
-		.array(
-			z.object({
-				path: z.array(z.union([z.string(), z.number()])),
-				message: z.string().min(1)
-			})
-		)
-		.optional()
-});
-export type RespuestaErrorSolicitudWeb = z.infer<typeof respuestaErrorSolicitudWebSchema>;

@@ -37,3 +37,6 @@ export const edicionEjemplarSchema = z
 	.omit({ idEjemplar: true, idJuego: true })
 	.partial();
 export type EdicionEjemplarDto = z.infer<typeof edicionEjemplarSchema>;
+
+/** Respuesta de POST /admin/inventario/ejemplares y PATCH /admin/inventario/ejemplares/[id]. */
+export const ejemplarGuardadoSchema = z.object({ ejemplar: ejemplarSchema });

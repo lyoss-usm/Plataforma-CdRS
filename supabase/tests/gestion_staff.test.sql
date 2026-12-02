@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(24);
+SELECT plan(26);
 
 INSERT INTO auth.users (id, aud, role, email)
 VALUES
@@ -206,6 +206,24 @@ SELECT throws_ok(
 	'23503',
 	NULL,
 	'un DELETE directo con historial lo bloquea RESTRICT'
+);
+RESET role;
+
+-- buscar_staff corre con la sesión de quien llama (#54) y aun así informa la suspensión vigente.
+SELECT is(
+	(SELECT prosecdef FROM pg_proc WHERE oid = 'public.buscar_staff(text, integer, integer, integer)'::regprocedure),
+	false,
+	'buscar_staff es SECURITY INVOKER'
+);
+
+INSERT INTO public."Suspension" ("rutSansano", "rutModerador", "fechaInicio", "razon")
+VALUES (51000001, 51000003, now(), 'Prueba nómina invoker');
+
+SELECT pg_temp.como('11000000-0000-4000-8000-000000000001', 'gs.junior@usm.cl');
+SELECT is(
+	(SELECT "suspendido" FROM public.buscar_staff('NANDU')),
+	true,
+	'la nómina marca al staff con suspensión vigente'
 );
 RESET role;
 

@@ -1,45 +1,18 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import {
-	ejemplarSchema,
-	juegoSchema,
-	type AltaEjemplarDto,
-	type CreateJuegoDto,
-	type EdicionEjemplarDto,
-	type Ejemplar,
-	type Juego,
-	type UpdateJuegoDto
+import * as apiInventario from '$lib/api/inventario';
+import type { Resultado } from '$lib/api/cliente';
+import type {
+	AltaEjemplarDto,
+	CreateJuegoDto,
+	EdicionEjemplarDto,
+	Ejemplar,
+	Juego,
+	UpdateJuegoDto
 } from '$lib/schemas';
 
-export interface Resultado<T = null> {
-	ok: boolean;
-	dato: T | null;
-	motivo: string;
-}
-
-async function pedir(
-	url: string,
-	method: 'POST' | 'PATCH' | 'DELETE',
-	cuerpo?: unknown
-): Promise<Resultado<Record<string, unknown>>> {
-	try {
-		const respuesta = await fetch(url, {
-			method,
-			headers: cuerpo === undefined ? undefined : { 'content-type': 'application/json' },
-			body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo)
-		});
-		const datos = (await respuesta.json().catch(() => ({}))) as Record<string, unknown>;
-
-		if (!respuesta.ok) {
-			const motivo = typeof datos.error === 'string' ? datos.error : 'No se pudo guardar.';
-			return { ok: false, dato: null, motivo };
-		}
-
-		return { ok: true, dato: datos, motivo: '' };
-	} catch {
-		return { ok: false, dato: null, motivo: 'Sin conexión con el servidor. Inténtalo de nuevo.' };
-	}
-}
+export type { Resultado };
+export type ApiInventario = typeof apiInventario;
 
 /**
  * Inventario real (#19): parte de los datos del load de /admin/inventario y aplica cada cambio
@@ -50,9 +23,16 @@ export class Inventario {
 	juegos = $state<Juego[]>([]);
 	ejemplares = $state<Ejemplar[]>([]);
 
-	constructor(datos: { juegos: Juego[]; ejemplares: Ejemplar[] }) {
+	#api: ApiInventario;
+
+	/** `api` es reemplazable por un doble en las pruebas. */
+	constructor(
+		datos: { juegos: Juego[]; ejemplares: Ejemplar[] },
+		api: ApiInventario = apiInventario
+	) {
 		this.juegos = datos.juegos;
 		this.ejemplares = datos.ejemplares;
+		this.#api = api;
 	}
 
 	#porJuego = $derived.by(() => {
@@ -76,75 +56,68 @@ export class Inventario {
 	}
 
 	async crearJuego(datos: CreateJuegoDto): Promise<Resultado<Juego>> {
-		const r = await pedir('/admin/inventario/juegos', 'POST', datos);
-		if (!r.ok) return { ...r, dato: null };
+		const r = await this.#api.crearJuego(datos);
+		if (!r.ok) return r;
 
-		const juego = juegoSchema.parse(r.dato?.juego);
+		const { juego } = r.dato;
 		this.juegos.push(juego);
 		this.juegos.sort((a, b) => a.nombreJuego.localeCompare(b.nombreJuego, 'es'));
 
-		return { ok: true, dato: juego, motivo: '' };
+		return { ok: true, dato: juego };
 	}
 
 	async actualizarJuego(idJuego: number, cambios: UpdateJuegoDto): Promise<Resultado<Juego>> {
-		const r = await pedir(`/admin/inventario/juegos/${idJuego}`, 'PATCH', cambios);
-		if (!r.ok) return { ...r, dato: null };
+		const r = await this.#api.actualizarJuego(idJuego, cambios);
+		if (!r.ok) return r;
 
-		const actualizado = juegoSchema.parse(r.dato?.juego);
+		const actualizado = r.dato.juego;
 		const juego = this.juegoDe(idJuego);
 		// En el lugar: la ficha abierta guarda la referencia y se actualiza sola.
 		if (juego) Object.assign(juego, actualizado);
 
-		return { ok: true, dato: juego ?? actualizado, motivo: '' };
+		return { ok: true, dato: juego ?? actualizado };
 	}
 
 	async eliminarJuego(idJuego: number): Promise<Resultado> {
-		const r = await pedir(`/admin/inventario/juegos/${idJuego}`, 'DELETE');
-		if (!r.ok) return { ...r, dato: null };
+		const r = await this.#api.eliminarJuego(idJuego);
+		if (!r.ok) return r;
 
 		this.juegos = this.juegos.filter((j) => j.idJuego !== idJuego);
 
-		return { ok: true, dato: null, motivo: '' };
+		return r;
 	}
 
 	async crearEjemplar(datos: AltaEjemplarDto): Promise<Resultado<Ejemplar>> {
-		const r = await pedir('/admin/inventario/ejemplares', 'POST', datos);
-		if (!r.ok) return { ...r, dato: null };
+		const r = await this.#api.crearEjemplar(datos);
+		if (!r.ok) return r;
 
-		const ejemplar = ejemplarSchema.parse(r.dato?.ejemplar);
+		const { ejemplar } = r.dato;
 		this.ejemplares.push(ejemplar);
 
-		return { ok: true, dato: ejemplar, motivo: '' };
+		return { ok: true, dato: ejemplar };
 	}
 
 	async actualizarEjemplar(
 		idEjemplar: string,
 		cambios: EdicionEjemplarDto
 	): Promise<Resultado<Ejemplar>> {
-		const r = await pedir(
-			`/admin/inventario/ejemplares/${encodeURIComponent(idEjemplar)}`,
-			'PATCH',
-			cambios
-		);
-		if (!r.ok) return { ...r, dato: null };
+		const r = await this.#api.actualizarEjemplar(idEjemplar, cambios);
+		if (!r.ok) return r;
 
-		const actualizado = ejemplarSchema.parse(r.dato?.ejemplar);
+		const actualizado = r.dato.ejemplar;
 		const ejemplar = this.ejemplares.find((e) => e.idEjemplar === idEjemplar);
 		if (ejemplar) Object.assign(ejemplar, actualizado);
 
-		return { ok: true, dato: ejemplar ?? actualizado, motivo: '' };
+		return { ok: true, dato: ejemplar ?? actualizado };
 	}
 
 	async eliminarEjemplar(idEjemplar: string): Promise<Resultado> {
-		const r = await pedir(
-			`/admin/inventario/ejemplares/${encodeURIComponent(idEjemplar)}`,
-			'DELETE'
-		);
-		if (!r.ok) return { ...r, dato: null };
+		const r = await this.#api.eliminarEjemplar(idEjemplar);
+		if (!r.ok) return r;
 
 		this.ejemplares = this.ejemplares.filter((e) => e.idEjemplar !== idEjemplar);
 
-		return { ok: true, dato: null, motivo: '' };
+		return r;
 	}
 }
 

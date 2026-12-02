@@ -19,12 +19,12 @@ import {
 	normalizarTelefono,
 	parsearRol,
 	permisoSchema,
-	respuestaErrorSolicitudWebSchema,
 	rutaApagada,
 	solicitudWebCreadaSchema,
 	suspensionSchema,
 	updateJuegoSchema
 } from '../../src/lib/schemas/index.ts';
+import { respuestaErrorSchema } from '../../src/lib/schemas/common.ts';
 
 const idEjemplar = 'QR-CATAN-001';
 const idExpansion = 'QR-CATAN-EXP-001';
@@ -223,10 +223,11 @@ const cases = [
 	},
 	{
 		name: 'Error del formulario de solicitud',
-		schema: respuestaErrorSolicitudWebSchema,
+		schema: respuestaErrorSchema,
 		value: {
-			message: 'Revisa los datos del formulario.',
-			issues: [{ path: ['rut'], message: 'Ingresa un RUT válido' }]
+			error: 'Revisa los datos del formulario.',
+			codigo: 'datos_invalidos',
+			campos: { rut: 'Ingresa un RUT válido' }
 		}
 	}
 ];

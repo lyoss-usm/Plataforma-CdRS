@@ -141,7 +141,7 @@
 	}
 
 	async function confirmarEliminarJuego(): Promise<Resultado> {
-		if (!eliminandoJuego) return { ok: false, dato: null, motivo: 'No hay juego seleccionado.' };
+		if (!eliminandoJuego) return { ok: false, status: 0, error: 'No hay juego seleccionado.' };
 
 		const resultado = await inventario.eliminarJuego(eliminandoJuego.idJuego);
 
@@ -159,7 +159,7 @@
 
 	async function confirmarEliminarEjemplar(): Promise<Resultado> {
 		if (!eliminandoEjemplar) {
-			return { ok: false, dato: null, motivo: 'No hay ejemplar seleccionado.' };
+			return { ok: false, status: 0, error: 'No hay ejemplar seleccionado.' };
 		}
 
 		const resultado = await inventario.eliminarEjemplar(eliminandoEjemplar.ejemplar.idEjemplar);

@@ -28,6 +28,8 @@ tags:
     description: Proxy de BoardGameGeek con caché (staff con permiso inventario:editar)
   - name: Inventario
     description: Alta, edición y eliminación de juegos y ejemplares (staff con permiso inventario:editar; eliminar exige inventario:eliminar)
+  - name: Miembros
+    description: Gestión del staff (solo Directivo, permiso usuarios:gestionar)
 
 paths:
   /api/catalogo:
@@ -164,12 +166,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ValidationError'
               example:
-                message: Los filtros del catálogo no son válidos.
-                issues:
-                  - code: too_big
-                    path:
-                      - limit
-                    message: 'Too big: expected number to be <=50'
+                error: Los filtros del catálogo no son válidos.
+                codigo: datos_invalidos
+                campos:
+                  limit: 'Too big: expected number to be <=50'
 
         '500':
           description: No fue posible consultar o validar los datos de Supabase
@@ -178,7 +178,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
-                message: No se pudo cargar el catálogo.
+                error: No se pudo cargar el catálogo.
+                codigo: error_interno
 
   /admin/prestamos:
     post:
@@ -602,9 +603,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/ValidationError'
-                  - $ref: '#/components/schemas/SolicitudError'
+                $ref: '#/components/schemas/SolicitudError'
         '403':
           description: El Sansano tiene una suspensión activa
           content:
@@ -1010,6 +1009,130 @@ paths:
         '500':
           $ref: '#/components/responses/PrestamoErrorInterno'
 
+  /admin/miembros/staff:
+    post:
+      operationId: invitarStaff
+      tags:
+        - Miembros
+      summary: Invitar staff o asignarle un cargo
+      description: |
+        La DB decide con la sesión del Directivo (RPC invitar_staff). Si el correo ya tiene una
+        cuenta, solo asigna el cargo; si no, envía la invitación de Supabase Auth. `datos` es
+        obligatorio cuando el correo no corresponde a un sansano registrado (400 con
+        `campos.datos`).
+      security:
+        - sesionSupabase: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitarStaffRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/MiembrosHecho'
+        '400':
+          $ref: '#/components/responses/MiembrosInvalido'
+        '401':
+          $ref: '#/components/responses/PrestamoNoAutenticado'
+        '403':
+          $ref: '#/components/responses/MiembrosSinPermiso'
+        '409':
+          $ref: '#/components/responses/MiembrosConflicto'
+        '500':
+          $ref: '#/components/responses/MiembrosError'
+        '502':
+          description: Quedó pendiente, pero no se pudo enviar el correo de invitación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MiembrosError'
+  /admin/miembros/staff/{rut}:
+    parameters:
+      - $ref: '#/components/parameters/RutStaff'
+    patch:
+      operationId: editarStaff
+      tags:
+        - Miembros
+      summary: Editar la ficha de un staff
+      description: |
+        El RUT y el ROL no se editan. La RLS ignora en silencio lo que no se puede modificar
+        (403). Nadie puede cambiar su propio cargo (409).
+      security:
+        - sesionSupabase: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditarStaffRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/MiembrosHecho'
+        '400':
+          $ref: '#/components/responses/MiembrosInvalido'
+        '401':
+          $ref: '#/components/responses/PrestamoNoAutenticado'
+        '403':
+          $ref: '#/components/responses/MiembrosSinPermiso'
+        '409':
+          $ref: '#/components/responses/MiembrosConflicto'
+        '500':
+          $ref: '#/components/responses/MiembrosError'
+    delete:
+      operationId: eliminarStaff
+      tags:
+        - Miembros
+      summary: Eliminar el registro de un staff sin historial
+      description: |
+        RPC eliminar_staff: borra el sansano y su cuenta de Auth. Con historial (solicitudes,
+        préstamos o suspensiones) responde 409 y corresponde la baja por cargo.
+      security:
+        - sesionSupabase: []
+      responses:
+        '200':
+          $ref: '#/components/responses/MiembrosHecho'
+        '400':
+          $ref: '#/components/responses/MiembrosInvalido'
+        '401':
+          $ref: '#/components/responses/PrestamoNoAutenticado'
+        '403':
+          $ref: '#/components/responses/MiembrosSinPermiso'
+        '404':
+          description: El sansano ya no existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MiembrosError'
+        '409':
+          $ref: '#/components/responses/MiembrosConflicto'
+        '500':
+          $ref: '#/components/responses/MiembrosError'
+  /admin/miembros/staff/{rut}/cargo:
+    parameters:
+      - $ref: '#/components/parameters/RutStaff'
+    delete:
+      operationId: darDeBajaStaff
+      tags:
+        - Miembros
+      summary: Baja por cargo
+      description: Quita el cargo y conserva el historial. Nadie puede darse de baja a sí mismo (409).
+      security:
+        - sesionSupabase: []
+      responses:
+        '200':
+          $ref: '#/components/responses/MiembrosHecho'
+        '400':
+          $ref: '#/components/responses/MiembrosInvalido'
+        '401':
+          $ref: '#/components/responses/PrestamoNoAutenticado'
+        '403':
+          $ref: '#/components/responses/MiembrosSinPermiso'
+        '409':
+          $ref: '#/components/responses/MiembrosConflicto'
+        '500':
+          $ref: '#/components/responses/MiembrosError'
+
 components:
   securitySchemes:
     sesionSupabase:
@@ -1021,6 +1144,14 @@ components:
         depende del proyecto (sb-<ref>-auth-token). Sin sesión, /admin redirige a /login.
 
   parameters:
+    RutStaff:
+      name: rut
+      in: path
+      required: true
+      description: RUT del sansano, sin dígito verificador
+      schema:
+        type: integer
+        minimum: 1
     IdBgg:
       name: idBgg
       in: path
@@ -1031,6 +1162,55 @@ components:
         minimum: 1
 
   responses:
+    MiembrosHecho:
+      description: Acción realizada
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - mensaje
+            properties:
+              mensaje:
+                type: string
+          example:
+            mensaje: Invitación enviada a correo@usm.cl.
+    MiembrosInvalido:
+      description: El cuerpo o el RUT no son válidos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MiembrosError'
+          example:
+            error: Revisa los campos marcados.
+            campos:
+              correoInstitucional: Usa un correo institucional USM (…@usm.cl).
+    MiembrosSinPermiso:
+      description: El cargo no tiene usuarios:gestionar (o la RLS filtró el cambio)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MiembrosError'
+          example:
+            error: Solo el Directivo puede gestionar al staff.
+    MiembrosConflicto:
+      description: La DB rechazó la acción (cuenta activa, dato repetido, historial o sobre uno mismo)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MiembrosError'
+          example:
+            error: Ese dato ya está registrado en otro sansano.
+            campos:
+              telefono: Ya está registrado en otro sansano.
+    MiembrosError:
+      description: Error inesperado de la base de datos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MiembrosError'
+          example:
+            error: No pudimos guardar los cambios.
     BggRateLimit:
       description: BGG limitó las solicitudes (o respondió 503)
       headers:
@@ -1115,6 +1295,88 @@ components:
             error: Error interno del servidor
 
   schemas:
+    InvitarStaffRequest:
+      type: object
+      required:
+        - correoInstitucional
+        - idCargo
+      properties:
+        correoInstitucional:
+          type: string
+          format: email
+          example: correo@usm.cl
+        idCargo:
+          type: integer
+          minimum: 1
+        datos:
+          type: object
+          description: Ficha del sansano; obligatoria si el correo no está registrado
+          required:
+            - rutSansano
+            - digitoVerificador
+            - rolSansano
+            - nombreSansano
+            - telefono
+          properties:
+            rutSansano:
+              type: integer
+              minimum: 1
+            digitoVerificador:
+              type: integer
+              minimum: 0
+              maximum: 10
+              description: 0-9, o 10 para la K
+            rolSansano:
+              type: integer
+              minimum: 1
+            nombreSansano:
+              type: string
+              minLength: 1
+            telefono:
+              type: integer
+              minimum: 10000000
+              maximum: 99999999
+              description: Los 8 dígitos posteriores a +56 9
+
+    EditarStaffRequest:
+      type: object
+      required:
+        - nombreSansano
+        - telefono
+        - correoInstitucional
+        - idCargo
+      properties:
+        nombreSansano:
+          type: string
+          minLength: 1
+        telefono:
+          type: integer
+          minimum: 10000000
+          maximum: 99999999
+        correoInstitucional:
+          type: string
+          format: email
+        idCargo:
+          type: integer
+          minimum: 1
+
+    MiembrosError:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Mensaje para el usuario
+        codigo:
+          type: string
+          description: Identifica el caso (p. ej. duplicado, en_uso, sin_permiso o el hint de la RPC)
+        campos:
+          type: object
+          description: Mensaje por campo del formulario
+          additionalProperties:
+            type: string
+
     JuegoRequest:
       type: object
       required:
@@ -1424,12 +1686,22 @@ components:
           type: object
 
     PrestamoError:
+      description: Formato único de error de los endpoints (#54)
       type: object
       required:
         - error
       properties:
         error:
           type: string
+          description: Mensaje para el usuario
+        codigo:
+          type: string
+          description: Identifica el caso (p. ej. duplicado, en_uso, sin_permiso o el hint de la RPC)
+        campos:
+          type: object
+          description: Mensaje por campo del formulario
+          additionalProperties:
+            type: string
 
     PrestamoValidationError:
       type: object
@@ -1439,6 +1711,15 @@ components:
       properties:
         error:
           type: string
+          description: Mensaje para el usuario
+        codigo:
+          type: string
+          description: Identifica el caso (p. ej. duplicado, en_uso, sin_permiso o el hint de la RPC)
+        campos:
+          type: object
+          description: Mensaje por campo del formulario
+          additionalProperties:
+            type: string
         detalles:
           type: object
           description: Errores por campo (z.flattenError)
@@ -1538,13 +1819,19 @@ components:
       type: object
       additionalProperties: false
       required:
-        - message
+        - error
       properties:
-        message:
+        error:
           type: string
-        field:
+          description: Mensaje para el usuario
+        codigo:
           type: string
-          description: Campo relacionado con el error, cuando corresponde
+          description: Identifica el caso (p. ej. duplicado, en_uso, sin_permiso o el hint de la RPC)
+        campos:
+          type: object
+          description: Mensaje por campo del formulario
+          additionalProperties:
+            type: string
 
     CatalogGame:
       type: object
@@ -1686,49 +1973,39 @@ components:
           type: boolean
           description: Indica si existe una página posterior
 
-    ValidationIssue:
-      type: object
-      required:
-        - code
-        - path
-        - message
-      properties:
-        code:
-          type: string
-          description: Código de validación de Zod
-
-        path:
-          type: array
-          description: Ruta del parámetro inválido
-          items:
-            oneOf:
-              - type: string
-              - type: integer
-
-        message:
-          type: string
-          description: Descripción de la validación fallida
-      additionalProperties: true
-
     ValidationError:
       type: object
       additionalProperties: false
       required:
-        - message
-        - issues
+        - error
+        - codigo
       properties:
-        message:
+        error:
           type: string
-        issues:
-          type: array
-          items:
-            $ref: '#/components/schemas/ValidationIssue'
+          description: Mensaje para el usuario
+        codigo:
+          type: string
+          description: Identifica el caso (p. ej. duplicado, en_uso, sin_permiso o el hint de la RPC)
+        campos:
+          type: object
+          description: Mensaje por campo del formulario
+          additionalProperties:
+            type: string
 
     ErrorResponse:
       type: object
       additionalProperties: false
       required:
-        - message
+        - error
       properties:
-        message:
+        error:
           type: string
+          description: Mensaje para el usuario
+        codigo:
+          type: string
+          description: Identifica el caso (p. ej. duplicado, en_uso, sin_permiso o el hint de la RPC)
+        campos:
+          type: object
+          description: Mensaje por campo del formulario
+          additionalProperties:
+            type: string
