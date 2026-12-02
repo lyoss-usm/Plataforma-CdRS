@@ -48,6 +48,8 @@
 <svelte:head>
 	<title>Aceptar invitación · CdRS</title>
 	<meta name="robots" content="noindex" />
+	<!-- El token de la invitación va en la URL: no filtrarlo a otros sitios. -->
+	<meta name="referrer" content="no-referrer" />
 </svelte:head>
 
 <main
@@ -65,7 +67,7 @@
 			</p>
 		</div>
 
-		{#if data.enlaceInvalido}
+		{#if data.enlaceInvalido || form?.enlaceInvalido}
 			<p
 				role="alert"
 				class="rounded-base border border-error/40 bg-error/10 px-4 py-2.5 text-sm font-medium text-error"
@@ -100,6 +102,10 @@
 					};
 				}}
 			>
+				{#if data.tokenHash && !form?.tokenUsado}
+					<input type="hidden" name="token_hash" value={data.tokenHash} />
+				{/if}
+
 				{#if form?.mensaje}
 					<p
 						role="alert"
