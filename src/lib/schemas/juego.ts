@@ -93,3 +93,6 @@ export const updateJuegoSchema = z
 		path: ['jugadoresMax']
 	});
 export type UpdateJuegoDto = z.infer<typeof updateJuegoSchema>;
+
+/** Respuesta de POST /admin/inventario/juegos y PATCH /admin/inventario/juegos/[id]. */
+export const juegoGuardadoSchema = z.object({ juego: juegoSchema });

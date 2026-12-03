@@ -1,20 +1,24 @@
 import type { RequestHandler } from './$types';
-import { error } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import { strToU8, zipSync } from 'fflate';
 import { z } from 'zod';
 import { exportDatasetSchema } from '$lib/schemas';
 import { generarCSV } from '$lib/server/exportar';
+import { respuestaError } from '$lib/server/respuestas';
 
 const datasetsSchema = z.array(exportDatasetSchema).min(1);
 
 export const GET: RequestHandler = async ({ url, locals }) => {
 	if (locals.staff?.rol !== 'directivo') {
-		throw error(403, 'Solo el Directivo puede exportar datos.');
+		return respuestaError(403, 'Solo el Directivo puede exportar datos.', {
+			codigo: 'sin_permiso'
+		});
 	}
 
 	const parsed = datasetsSchema.safeParse([...new Set(url.searchParams.getAll('dataset'))]);
-	if (!parsed.success) throw error(400, 'Dataset inválido.');
+	if (!parsed.success) {
+		return respuestaError(400, 'Dataset inválido.', { codigo: 'datos_invalidos' });
+	}
 
 	try {
 		const fecha = new Date().toISOString().slice(0, 10);
@@ -46,6 +50,10 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		});
 	} catch (e) {
 		console.error('[exportar]', e);
-		throw error(500, dev && e instanceof Error ? e.message : 'No se pudo generar la exportación.');
+		return respuestaError(
+			500,
+			dev && e instanceof Error ? e.message : 'No se pudo generar la exportación.',
+			{ codigo: 'error_interno' }
+		);
 	}
 };

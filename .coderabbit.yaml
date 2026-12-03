@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Revisión con IA en las PRs (wiki § Operación y Despliegue · CI y revisión). Complementa la
+# revisión humana, no la reemplaza. Las convenciones salen de AGENTS.md.
+
+language: es
+tone_instructions: 'Español neutro, directo y breve. Usa el vocabulario del dominio (Sansano, Solicitud, Ejemplar, Prestamo).'
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  auto_review:
+    enabled: true
+    drafts: false
+    # También las PRs apiladas (p. ej. ramas de UX sobre la rama del refactor).
+    base_branches:
+      - '.*'
+  path_filters:
+    - '!pnpm-lock.yaml'
+    - '!static/legal/**'
+    - '!**/*.temp.md'
+    - '!**/*.temp.d/**'
+  path_instructions:
+    - path: 'src/lib/components/**'
+      instructions: >-
+        Capa 1 (AGENTS.md § Capas): solo markup, a11y y estilos. Señalar cualquier `fetch`, import
+        de `$lib/api` o regla de negocio: van en el modelo de pantalla. Acción clicable = `<button>`
+        real; formularios con `aria-invalid` + `aria-describedby`. Usar las utilities y tokens de
+        `src/routes/layout.css`, sin inventar clases. Svelte 5 con runes, sin API legacy.
+    - path: 'src/lib/stores/**/*.svelte.ts'
+      instructions: >-
+        Capa 2: modelo de pantalla, una clase por flujo. Sin `fetch` directo: usa el cliente de
+        `src/lib/api/`, recibido por constructor para poder reemplazarlo en pruebas. Muestra el
+        `error` del `Resultado`, no reinterpreta códigos HTTP salvo casos puntuales.
+    - path: 'src/lib/api/**'
+      instructions: >-
+        Capa 3: una función tipada por endpoint sobre `pedir`/`pedirArchivo`, con la respuesta
+        validada por un schema de `src/lib/schemas/`. Sin estado.
+    - path: 'src/routes/**/+server.ts'
+      instructions: >-
+        Capa 4: endpoint delgado. Validar con zod (`leerCuerpo`), leer/escribir con
+        `locals.supabase` (nunca service role salvo el envío de invitaciones) y traducir errores
+        con `respuestaErrorPostgres` al formato `{ error, codigo?, campos? }`. Las reglas de negocio
+        van en la DB. Si cambia un endpoint, revisar que `static/openapi.yaml` también cambie.
+    - path: 'src/lib/schemas/**'
+      instructions: >-
+        Zod 4: única fuente de tipos y validación para front y backend. Señalar DTOs escritos a
+        mano en otras capas.
+    - path: 'supabase/migrations/**'
+      instructions: >-
+        Capa 5: la autoridad es la RLS (permisos `recurso:accion` vía `tiene_permiso()`). RPC con
+        `SECURITY INVOKER`; `SECURITY DEFINER` solo con el motivo en su `COMMENT`, `SET
+        search_path = ''` y chequeo de permiso dentro. Una migración nueva no edita migraciones ya
+        aplicadas. Pedir un test pgTAP en `supabase/tests/` si cambia RLS o una RPC.
+  tools:
+    eslint:
+      enabled: true
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - AGENTS.md

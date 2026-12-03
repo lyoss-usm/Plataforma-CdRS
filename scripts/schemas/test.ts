@@ -12,17 +12,19 @@ import {
 	createSansanoSchema,
 	createSolicitudSchema,
 	errorRol,
+	flagsSchema,
 	formatearIdentificador,
 	juegoSchema,
 	opcionesSolicitudWebSchema,
 	normalizarTelefono,
 	parsearRol,
 	permisoSchema,
-	respuestaErrorSolicitudWebSchema,
+	rutaApagada,
 	solicitudWebCreadaSchema,
 	suspensionSchema,
 	updateJuegoSchema
 } from '../../src/lib/schemas/index.ts';
+import { respuestaErrorSchema } from '../../src/lib/schemas/common.ts';
 
 const idEjemplar = 'QR-CATAN-001';
 const idExpansion = 'QR-CATAN-EXP-001';
@@ -221,10 +223,11 @@ const cases = [
 	},
 	{
 		name: 'Error del formulario de solicitud',
-		schema: respuestaErrorSolicitudWebSchema,
+		schema: respuestaErrorSchema,
 		value: {
-			message: 'Revisa los datos del formulario.',
-			issues: [{ path: ['rut'], message: 'Ingresa un RUT válido' }]
+			error: 'Revisa los datos del formulario.',
+			codigo: 'datos_invalidos',
+			campos: { rut: 'Ingresa un RUT válido' }
 		}
 	}
 ];
@@ -414,6 +417,58 @@ if (formatearIdentificador('2026.12345-6', 10) !== '202612345-6') {
 if (normalizarTelefono('+56 9 1234 5678') !== '12345678') {
 	hasErrors = true;
 	console.error('La normalización del teléfono no dejó solo los 8 dígitos finales');
+}
+
+const todoEncendido = flagsSchema.parse({});
+if (!Object.values(todoEncendido).every(Boolean)) {
+	hasErrors = true;
+	console.error('Los flags sin variable no quedaron encendidos por defecto');
+}
+
+if (flagsSchema.safeParse({ PUBLIC_FLAG_CATALOGO: 'true' }).success) {
+	hasErrors = true;
+	console.error('Se aceptó un flag con un valor distinto de 0 o 1');
+}
+
+const flagsPiloto = flagsSchema.parse({
+	PUBLIC_FLAG_CATALOGO: '0',
+	PUBLIC_FLAG_INVENTARIO: '0',
+	PUBLIC_FLAG_SOLICITUDES: '0',
+	PUBLIC_FLAG_MODERACION: '0',
+	PUBLIC_FLAG_BGG: '0'
+});
+const apagada = (ruta: string) => rutaApagada(new URL(ruta, 'http://localhost'), flagsPiloto);
+
+for (const ruta of [
+	'/catalogo',
+	'/api/catalogo',
+	'/api/solicitudes',
+	'/api/solicitudes/opciones',
+	'/admin/solicitudes',
+	'/admin/bgg/search',
+	'/admin/inventario',
+	'/admin/inventario/juegos/3',
+	'/admin/inventario/ejemplares',
+	'/admin/miembros?tab=moderacion'
+]) {
+	if (!apagada(ruta)) {
+		hasErrors = true;
+		console.error(`La ruta ${ruta} quedó encendida con su módulo apagado`);
+	}
+}
+
+for (const ruta of [
+	'/',
+	'/admin',
+	'/admin/prestamos',
+	'/admin/inventarios',
+	'/admin/miembros',
+	'/catalogos'
+]) {
+	if (apagada(ruta)) {
+		hasErrors = true;
+		console.error(`La ruta ${ruta} quedó apagada sin que su módulo lo esté`);
+	}
 }
 
 if (hasErrors) {

@@ -48,6 +48,23 @@ no formatear archivos ajenos a la tarea.
 - Swagger en `/docs/api` (solo en dev; 404 en producción); actualizar `static/openapi.yaml` al
   tocar endpoints (README).
 
+## Capas
+
+Cada capa conoce solo a la siguiente; sin repositorios, clases base ni herencia.
+
+1. Componente (`src/lib/components/`): markup, a11y y estilos; sin `fetch` ni reglas.
+2. Modelo de pantalla (`src/lib/stores/*.svelte.ts`, una clase por flujo): estado, orden del flujo y
+   mensajes; recibe el cliente API por constructor (doble en pruebas). En el markup, acciones con
+   flecha: `onclick={() => modelo.accion()}`.
+3. Cliente API (`src/lib/api/`): una función por endpoint sobre `pedir`/`pedirArchivo`, respuesta
+   validada con su schema; devuelve `Resultado<T>`.
+4. Endpoint (`+server.ts`): `leerCuerpo` → RPC o tabla con `locals.supabase` →
+   `respuestaErrorPostgres` (`src/lib/server/respuestas.ts`). Error siempre `{ error, codigo?, campos? }`.
+   Varias consultas = función en `src/lib/server/<módulo>.ts`.
+5. DB: reglas, transacciones y permisos. RPC si toca varias tablas o protege una regla; tabla + RLS
+   para CRUD de una fila. RPC `SECURITY INVOKER`; `DEFINER` solo con motivo en su `COMMENT` y
+   `tiene_permiso()` dentro.
+
 ## Convenciones
 
 - Svelte 5 con runes (`$state`, `$derived`, `$props`) y snippets tipados (`import type { Snippet }`);
@@ -62,11 +79,16 @@ no formatear archivos ajenos a la tarea.
   usuario), nunca con service role desde el cliente. Pruebas: `make test-db`.
 - Design tokens: usar las utilities de `src/routes/layout.css` (`surface-level-1/2/3`, `glass-border`,
   `ice-glow`) y tokens de color/tipografía; no inventar clases.
-- Formularios: validación por campo (`validarCampo`/`mostrarError` + `tocado`/`intentoEnvio`),
-  `aria-invalid` + `aria-describedby`. Referencia: `src/lib/components/catalog/SolicitudModal.svelte`.
+- Formularios: validación por campo en el modelo (`validarCampo`/`mostrarError` + `tocado`/`intentoEnvio`),
+  `aria-invalid` + `aria-describedby` en el markup. Referencia: `InvitacionStaff`
+  (`src/lib/stores/miembros.svelte.ts`) + `InvitarStaffModal.svelte`.
 - a11y: acción clicable = `<button>` real; evitar `aria-disabled` en `<div>`.
 - Maquetas "tracer bullet": rutas reales con datos mock tipados con los schemas; variantes demo solo
   bajo `import.meta.env.DEV`. No romper pantallas ya entregadas.
+- Interruptores (README § Variables de entorno): apagar un módulo por despliegue = feature flag
+  `PUBLIC_FLAG_<MODULO>` en `src/lib/schemas/flags.ts`; herramienta que nunca llega a producción =
+  `dev`/`import.meta.env.DEV` (no una variable); doble de un servicio externo = `<SERVICIO>_MOCK`
+  (privada). Toda variable nueva va en `.env.example` con comentario y en la tabla del README.
 
 ## Flujo de trabajo
 

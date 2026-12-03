@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { altaSansanoSchema } from '$lib/schemas';
-import { autorizarCajero, crearSansano, leerCuerpo, respuestaErrorDb } from '$lib/server/cajero';
+import { autorizarCajero, crearSansano, mensajesCajero } from '$lib/server/cajero';
+import { leerCuerpo, respuestaErrorPostgres } from '$lib/server/respuestas';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -13,7 +14,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const { sansano, error } = await crearSansano(locals.supabase, datos);
 
 	if (error) {
-		return respuestaErrorDb(error, 'No se pudo dar de alta al sansano');
+		return respuestaErrorPostgres(error, 'No se pudo dar de alta al sansano', mensajesCajero);
 	}
 
 	return json({ sansano }, { status: 201 });

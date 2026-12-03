@@ -5,6 +5,7 @@ import {
 	registrarSolicitudWeb,
 	traducirBloqueRetiro
 } from '$lib/server/solicitudes';
+import { camposDeZod, respuestaError } from '$lib/server/respuestas';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
@@ -87,13 +88,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const validacion = crearSolicitudWebSchema().safeParse(Object.fromEntries(formulario));
 
 		if (!validacion.success) {
-			return json(
-				{
-					message: 'Revisa los datos del formulario.',
-					issues: validacion.error.issues
-				},
-				{ status: 400 }
-			);
+			return respuestaError(400, 'Revisa los datos del formulario.', {
+				codigo: 'datos_invalidos',
+				campos: camposDeZod(validacion.error)
+			});
 		}
 
 		const { bloqueRetiro, ...datosSolicitud } = validacion.data;
@@ -108,13 +106,16 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			const errorPublico = respuestaErrorBaseDatos(error);
 
 			if (errorPublico !== null) {
-				const { status, ...respuesta } = errorPublico;
-				return json(respuesta, { status });
+				const { status, message, field } = errorPublico;
+				return respuestaError(status, message, {
+					codigo: error.hint ?? undefined,
+					campos: field ? { [field]: message } : undefined
+				});
 			}
 		}
 
 		console.error('No se pudo crear la solicitud web:', error);
 
-		return json({ message: 'No se pudo registrar la solicitud.' }, { status: 500 });
+		return respuestaError(500, 'No se pudo registrar la solicitud.', { codigo: 'error_interno' });
 	}
 };

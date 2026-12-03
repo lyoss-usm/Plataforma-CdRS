@@ -1,41 +1,30 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import type { ExportDataset } from '$lib/schemas';
+	import { Exportacion } from '$lib/stores/exportacion.svelte';
 
-	type ExportEstado = 'idle' | 'loading' | 'success' | 'error';
-
-	const DATASETS = [
+	const DATASETS: { value: ExportDataset; label: string; detalle: string }[] = [
 		{ value: 'prestamos', label: 'Préstamos', detalle: 'Préstamos con duración en días' },
 		{ value: 'solicitudes', label: 'Solicitudes', detalle: 'Solicitudes y su estado' },
 		{ value: 'inventario', label: 'Inventario', detalle: 'Ejemplares con datos del juego' },
 		{ value: 'nomina', label: 'Nómina', detalle: 'Sansanos con cargo' }
-	] as const;
+	];
+
+	const exportacion = new Exportacion();
 
 	let dialog: HTMLDialogElement;
-
-	let seleccion = $state<string[]>(DATASETS.map((d) => d.value));
-	let estado = $state<ExportEstado>('idle');
-	let mensaje = $state('');
-	let totalDescargado = $state(0);
 	let timer: ReturnType<typeof setTimeout>;
-
-	const todosMarcados = $derived(seleccion.length === DATASETS.length);
 
 	function abrir() {
 		clearTimeout(timer);
-		estado = 'idle';
-		mensaje = '';
+		exportacion.reiniciar();
 		dialog.showModal();
 	}
 
 	function cerrar() {
-		if (estado === 'loading') return;
+		if (exportacion.estado === 'loading') return;
 		clearTimeout(timer);
 		dialog.close();
-	}
-
-	function alternarTodos() {
-		seleccion = todosMarcados ? [] : DATASETS.map((d) => d.value);
 	}
 
 	function guardar(nombre: string, blob: Blob) {
@@ -48,49 +37,16 @@
 	}
 
 	async function exportar() {
-		if (estado === 'loading') return;
-
-		const elegidos = DATASETS.filter((d) => seleccion.includes(d.value));
-		if (elegidos.length === 0) return;
-
 		clearTimeout(timer);
-		estado = 'loading';
-		mensaje = '';
+		const archivo = await exportacion.exportar();
+		if (!archivo) return;
 
-		try {
-			const params = new SvelteURLSearchParams();
-			for (const d of elegidos) params.append('dataset', d.value);
+		guardar(archivo.nombre, archivo.blob);
 
-			const res = await fetch(`/admin/exportar?${params}`);
-
-			if (res.status === 403) {
-				mensaje = 'Solo los directivos pueden exportar datos.';
-				estado = 'error';
-				return;
-			}
-			if (!res.ok) {
-				mensaje = 'No se pudo generar la exportación. Intenta de nuevo.';
-				estado = 'error';
-				return;
-			}
-
-			const nombre =
-				res.headers.get('Content-Disposition')?.match(/filename="(.+?)"/)?.[1] ??
-				(elegidos.length === 1 ? `${elegidos[0].value}.csv` : 'exportacion.zip');
-
-			guardar(nombre, await res.blob());
-
-			totalDescargado = elegidos.length;
-			estado = 'success';
-
-			timer = setTimeout(() => {
-				dialog.close();
-				estado = 'idle';
-			}, 1500);
-		} catch {
-			mensaje = 'Sin conexión con el servidor. Intenta de nuevo.';
-			estado = 'error';
-		}
+		timer = setTimeout(() => {
+			dialog.close();
+			exportacion.reiniciar();
+		}, 1500);
 	}
 </script>
 
@@ -108,7 +64,7 @@
 	bind:this={dialog}
 	aria-labelledby="export-titulo"
 	oncancel={(e) => {
-		if (estado === 'loading') e.preventDefault(); // Esc no cierra mientras descarga
+		if (exportacion.estado === 'loading') e.preventDefault(); // Esc no cierra mientras descarga
 	}}
 	onclick={(e) => {
 		if (e.target === dialog) cerrar(); // clic en el fondo oscuro
@@ -128,7 +84,7 @@
 			<button
 				type="button"
 				onclick={cerrar}
-				disabled={estado === 'loading'}
+				disabled={exportacion.estado === 'loading'}
 				aria-label="Cerrar"
 				class="rounded-base px-2 text-xl leading-none text-on-surface-variant transition hover:text-on-surface disabled:opacity-40"
 			>
@@ -136,7 +92,7 @@
 			</button>
 		</div>
 
-		<fieldset class="flex flex-col gap-2" disabled={estado === 'loading'}>
+		<fieldset class="flex flex-col gap-2" disabled={exportacion.estado === 'loading'}>
 			<legend class="sr-only">Datasets a exportar</legend>
 
 			{#each DATASETS as d (d.value)}
@@ -146,7 +102,7 @@
 					<input
 						type="checkbox"
 						value={d.value}
-						bind:group={seleccion}
+						bind:group={exportacion.seleccion}
 						class="h-4 w-4 accent-primary"
 					/>
 					<span class="flex flex-col">
@@ -158,22 +114,22 @@
 
 			<button
 				type="button"
-				onclick={alternarTodos}
+				onclick={() => exportacion.alternarTodos()}
 				class="self-start text-sm text-on-surface-variant underline-offset-2 hover:underline"
 			>
-				{todosMarcados ? 'Quitar todos' : 'Marcar todos'}
+				{exportacion.todosMarcados ? 'Quitar todos' : 'Marcar todos'}
 			</button>
 		</fieldset>
 
 		<p class="min-h-5 text-sm text-red-400" role="status" aria-live="polite">
-			{#if estado === 'error'}{mensaje}{/if}
+			{#if exportacion.estado === 'error'}{exportacion.mensaje}{/if}
 		</p>
 
 		<div class="flex items-center justify-end gap-2">
 			<button
 				type="button"
 				onclick={cerrar}
-				disabled={estado === 'loading'}
+				disabled={exportacion.estado === 'loading'}
 				class="rounded-base px-4 py-2 font-semibold text-on-surface-variant transition hover:text-on-surface disabled:opacity-40"
 			>
 				Cancelar
@@ -182,27 +138,29 @@
 			<button
 				type="button"
 				onclick={exportar}
-				disabled={estado === 'loading' || estado === 'success' || seleccion.length === 0}
+				disabled={exportacion.estado === 'loading' ||
+					exportacion.estado === 'success' ||
+					exportacion.seleccion.length === 0}
 				class="flex items-center gap-2 rounded-base border px-4 py-2 font-semibold transition disabled:cursor-not-allowed disabled:opacity-60
-					{estado === 'error'
+					{exportacion.estado === 'error'
 					? 'border-red-400/60 bg-red-400/10 text-red-400 hover:bg-red-400/20'
-					: estado === 'success'
+					: exportacion.estado === 'success'
 						? 'border-green-400/60 bg-green-400/10 text-green-400'
 						: 'border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 hover:ice-glow'}"
 			>
-				{#if estado === 'loading'}
+				{#if exportacion.estado === 'loading'}
 					<span
 						class="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"
 						aria-hidden="true"
 					></span>
 					Exportando...
-				{:else if estado === 'success'}
-					✓ {totalDescargado === 1 ? 'CSV descargado' : 'ZIP descargado'}
-				{:else if estado === 'error'}
+				{:else if exportacion.estado === 'success'}
+					✓ {exportacion.totalDescargado === 1 ? 'CSV descargado' : 'ZIP descargado'}
+				{:else if exportacion.estado === 'error'}
 					Reintentar
 				{:else}
 					<Icon name="download" class="h-5 w-5" />
-					Exportar{seleccion.length > 0 ? ` (${seleccion.length})` : ''}
+					Exportar{exportacion.seleccion.length > 0 ? ` (${exportacion.seleccion.length})` : ''}
 				{/if}
 			</button>
 		</div>
