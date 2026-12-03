@@ -33,13 +33,13 @@
 	});
 </script>
 
-<SectionPage title="Miembros del Club">
+<SectionPage title="Staff">
 	{#snippet actions()}
 		{#if canManageModeracion}
 			<div
 				class="flex items-center rounded-base border border-glass-border bg-white/5 p-0.5"
 				role="group"
-				aria-label="Sub-secciones de Miembros"
+				aria-label="Sub-secciones de Staff"
 			>
 				<a
 					href={resolve('/admin/miembros')}
@@ -48,7 +48,7 @@
 						'miembros'
 					)}"
 				>
-					Miembros
+					Staff
 				</a>
 				<a
 					href={resolve(moderacionRoute)}

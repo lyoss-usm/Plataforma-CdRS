@@ -10,6 +10,7 @@
 	import { LARGO_RUT, type Documento } from '$lib/schemas';
 	import { formatearRut } from '$lib/data/junta.svelte';
 	import { Cajero } from '$lib/stores/cajero.svelte';
+	import { escaner } from '$lib/stores/escaner.svelte';
 
 	const documentos: { value: Documento; label: string }[] = [
 		{ value: 'Carnet', label: 'Carnet' },
@@ -19,6 +20,13 @@
 	];
 
 	const cajero = new Cajero();
+
+	// Código escaneado con el botón global «Escanear» (barra inferior o Inicio).
+	$effect(() => {
+		if (escaner.pendiente === null) return;
+		const id = escaner.tomar();
+		if (id) cajero.alEscaneado(id);
+	});
 
 	function fechaCorta(iso: string): string {
 		return new Date(iso).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });

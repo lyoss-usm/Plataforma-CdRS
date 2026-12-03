@@ -80,15 +80,16 @@ const inventarioSlot: NavSlot = {
 const miembrosSlot: NavSlot = {
 	id: 'miembros',
 	href: '/admin/miembros',
-	label: 'Miembros',
+	label: 'Staff',
 	icon: 'users'
 };
 
-// Barra inferior (móvil): 3 casillas; las siguientes cubren el hueco si un módulo está apagado.
+// Barra inferior (móvil): hasta 4 casillas, dos a cada lado del botón «Escanear» (una acción, no
+// una ruta: ver `escaner.svelte.ts`). Las siguientes cubren el hueco si un módulo está apagado.
 const candidatosPorRol: Record<AdminRole, NavSlot[]> = {
-	junior: [prestamosSlot, homeSlot, miembrosSlot],
-	senior: [prestamosSlot, homeSlot, solicitudesSlot, inventarioSlot],
-	directivo: [prestamosSlot, homeSlot, solicitudesSlot, miembrosSlot]
+	junior: [homeSlot, prestamosSlot, miembrosSlot],
+	senior: [homeSlot, prestamosSlot, inventarioSlot, solicitudesSlot, miembrosSlot],
+	directivo: [homeSlot, prestamosSlot, inventarioSlot, miembrosSlot, solicitudesSlot]
 };
 
 const todasLasSecciones: { title: string; links: SidebarLink[] }[] = [
@@ -143,7 +144,7 @@ const todasLasSecciones: { title: string; links: SidebarLink[] }[] = [
 			{
 				id: 'miembros',
 				href: '/admin/miembros',
-				label: 'Miembros',
+				label: 'Staff',
 				icon: 'users',
 				roles: ['junior', 'senior', 'directivo'],
 				children: [
@@ -163,9 +164,9 @@ const todasLasSecciones: { title: string; links: SidebarLink[] }[] = [
 
 const todasLasQuickActions: QuickAction[] = [
 	{
-		id: 'juntas',
-		label: 'Juntas',
-		description: 'Registro de préstamos en Juntas Masivas, con documento retenido',
+		id: 'prestamos',
+		label: 'Préstamos',
+		description: 'Mesón de Juntas Masivas: prestar y recibir devoluciones',
 		href: '/admin/prestamos',
 		icon: 'boxes',
 		roles: ['junior', 'senior', 'directivo']
@@ -190,8 +191,8 @@ const todasLasQuickActions: QuickAction[] = [
 	},
 	{
 		id: 'miembros',
-		label: 'Miembros del Club',
-		description: 'Nómina de miembros y staff del club',
+		label: 'Staff',
+		description: 'Quiénes forman el staff, sus cargos e invitaciones',
 		href: '/admin/miembros',
 		icon: 'users',
 		roles: ['junior', 'senior', 'directivo']
@@ -228,7 +229,7 @@ export function navegacion(flags: Flags) {
 		bottomSlotsByRole: Object.fromEntries(
 			Object.entries(candidatosPorRol).map(([rol, slots]) => [
 				rol,
-				slots.filter(encendido).slice(0, 3)
+				slots.filter(encendido).slice(0, 4)
 			])
 		) as Record<AdminRole, NavSlot[]>
 	};
