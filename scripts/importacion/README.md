@@ -15,10 +15,12 @@ Prepara CSV validados con Zod: `Juego` representa el título y `Ejemplar`, cada 
 - **Propiedad:** externo si `Estado=Con el propietario original` o `Situación` contiene
   `No pertenece al club`, sin distinguir mayúsculas ni espacios repetidos. El resto
   es interno; `Comentario` no determina propiedad ni cambia la disponibilidad.
-- **Completitud:** las etiquetas `Completo.` o `Incompleto.` en `Situación` determinan
-  la completitud (también sin punto final y sin distinguir mayúsculas). Sin etiqueta
-  se asume `Completo` para respetar `NOT NULL`, aunque exista comentario.
-  Etiquetas contradictorias bloquean los CSV.
+- **Completitud:** `Completo` o `Incompleto` como palabras completas al inicio de
+  `Situación` o después de punto o salto de línea, sin distinguir mayúsculas.
+  Admiten texto posterior, como `Incompleto, falta una ficha`. Sin etiqueta se asume
+  `Completo` para respetar `NOT NULL`; `Comentario` no influye. Si aparece la palabra
+  `incompleto` sin ninguna etiqueta reconocida, se advierte con fila e ID de origen
+  y se conserva el valor por defecto. Etiquetas contradictorias bloquean los CSV.
 - **Relaciones:** Catan, Carcassonne, Canvas, Ten y The Mind agrupan copias.
   Ciudadelas Clásico/Ciudadelas, Reinos de Papel/Paper Kingdom y ambas versiones de
   Hombres Lobo quedan separadas. `Expansion=TRUE` identifica expansiones con base
@@ -76,8 +78,21 @@ expansiones → ejemplares en una transacción y ajusta la secuencia automática
 Vacíos = `NULL`; booleanos = `true`/`false`. No edites los CSV con Excel.
 
 La conexión predeterminada es `postgresql://postgres:postgres@127.0.0.1:54322/postgres`.
-Para otro entorno define `DATABASE_URL` en el entorno o ejecuta
-`make migracion-importar DATABASE_URL='postgresql://...'`. No se carga `.env` automáticamente.
+Para otro entorno se usa únicamente `DATABASE_URL`; no se acepta por argumento
+ni se carga `.env` automáticamente. En Bash, introduce la URL de forma oculta
+para que su valor no quede en el historial:
+
+```bash
+(
+  read -r -s -p 'DATABASE_URL: ' DATABASE_URL
+  printf '\n'
+  export DATABASE_URL
+  make migracion-importar
+)
+```
+
+La variable queda limitada al subshell. Conserva las credenciales fuera de archivos
+versionados; los archivos `.env` están ignorados por Git.
 
 Rechaza tablas con datos y ejecuciones repetidas; no borra ni actualiza registros.
 Ningún comando inicia servicios ni resetea la base. PostgreSQL no revierte cambios

@@ -28,6 +28,7 @@ ESTADOS = {
     "Con el propietario": "Con su dueño", "Con el propietario original": "Con su dueño",
     "Con su dueño": "Con su dueño",
 }
+PATRON_COMPLETITUD = re.compile(r"(?:^|[.\r\n])\s*(incompleto|completo)\b", re.IGNORECASE)
 AGRUPACIONES = (
     ("A1", "Catan", ("a093840c", "be820fe2", "75525926", "25eb24dc")),
     ("A2", "Carcassonne", ("e587cd5c", "8304f9fa")),
@@ -61,7 +62,7 @@ CAMPOS_DESCRIPTIVOS = ("edadMinima", "jugadoresMin", "jugadoresMax", "duracion",
 REGLAS = (
     ("qr_codigo", "Se asume que el QR contiene Código, todavía sin confirmarlo mediante escaneo. Se conserva con trim y mayúsculas; no se generan IDs ni se reconstruyen desde el título."),
     ("propiedad", "Estado Con el propietario original determina esExterno=true. En otro caso, la frase No pertenece al club en Situación determina esExterno=true, sin distinguir mayúsculas ni espacios repetidos. En todos los demás casos esExterno=false; Comentario no determina la propiedad."),
-    ("completitud", "La etiqueta Completo o Incompleto en Situación determina la completitud, sin distinguir mayúsculas y con punto final opcional. Sin etiqueta se asume Completo para respetar NOT NULL; Comentario no determina la completitud. Etiquetas contradictorias bloquean la exportación."),
+    ("completitud", "Las etiquetas Completo o Incompleto al inicio de Situación o después de punto o salto de línea determinan la completitud, sin distinguir mayúsculas y admitiendo puntuación o texto posterior. Sin etiqueta se asume Completo para respetar NOT NULL; si aparece la palabra incompleto sin etiqueta reconocida se emite una advertencia. Comentario no determina la completitud. Etiquetas contradictorias bloquean la exportación."),
     ("estado", "Estado es autoritativo; comentarios, situación y componentes no cambian la disponibilidad."),
     ("alcance", "Solo se importa Inventario. No se crean personas, solicitudes ni préstamos históricos; se conserva Prestado."),
     ("agrupaciones", "A1-A5 agrupan copias; B1-B3 permanecen separados. Otros títulos no se fusionan por semejanza."),
@@ -166,8 +167,9 @@ def _completitud(situacion):
     """Resuelve la completitud desde etiquetas explícitas de Situación.
 
     Las etiquetas deben iniciar el texto o una oración tras punto o salto de
-    línea. Admiten mayúsculas y punto final opcional. Sin etiqueta se asume
-    Completo para respetar NOT NULL; Comentario no interviene.
+    línea. Admiten mayúsculas, puntuación y texto posterior, pero deben ser
+    palabras completas. Sin etiqueta se asume Completo para respetar NOT NULL;
+    Comentario no interviene.
 
     Args:
         situacion (str | None): Texto de la columna Situación.
@@ -180,7 +182,7 @@ def _completitud(situacion):
     """
     etiquetas = {
         etiqueta.casefold()
-        for etiqueta in re.findall(r"(?:^|[.\r\n])\s*(incompleto|completo)\s*(?=\.|$)", situacion or "", re.IGNORECASE)
+        for etiqueta in PATRON_COMPLETITUD.findall(situacion or "")
     }
     if len(etiquetas) > 1:
         raise ValueError("Situación contiene etiquetas Completo e Incompleto contradictorias.")
@@ -281,6 +283,8 @@ def _leer_excel(path, informe):
             except ValueError as error:
                 _incidencia(informe, "completitud_contradictoria", str(error), fila=number, origenId=origin)
                 continue
+            if re.search(r"\bincompleto\b", situation or "", re.IGNORECASE) and not PATRON_COMPLETITUD.search(situation or ""):
+                _incidencia(informe, "completitud_sin_etiqueta", "Situación menciona incompleto sin una etiqueta reconocida. Se asume Completo; revisa el ejemplar.", "advertencia", fila=number, origenId=origin)
             rows.append({
                 "origenId": origin, "codigo": code, "titulo": title, "fila": number,
                 "tipo": "Expansión" if expansion else "Juego base",

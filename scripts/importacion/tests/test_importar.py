@@ -203,29 +203,39 @@ class LecturaCsvTests(unittest.TestCase):
                 cargador.importar(self.folder, "postgresql://host.invalid/no_conectar")
         connect.assert_not_called()
 
-    def test_cli_prioriza_argumento_sobre_entorno_y_tiene_default_local(self):
+    def test_cli_usa_database_url_del_entorno_o_default_local(self):
         counts = {"juegosBase": 1, "juegosExpansion": 1, "juegosTotal": 2, "ejemplaresTotal": 3, "siguienteIdJuego": 3}
-        for environment, arguments, expected in (
-            ({}, [], cargador.DEFAULT_DATABASE_URL),
-            ({"DATABASE_URL": "postgresql://entorno/db"}, [], "postgresql://entorno/db"),
-            ({"DATABASE_URL": "postgresql://entorno/db"}, ["--database-url", "postgresql://argumento/db"], "postgresql://argumento/db"),
+        for environment, expected in (
+            ({}, cargador.DEFAULT_DATABASE_URL),
+            ({"DATABASE_URL": ""}, cargador.DEFAULT_DATABASE_URL),
+            ({"DATABASE_URL": "postgresql://entorno/db"}, "postgresql://entorno/db"),
         ):
             with self.subTest(expected=expected), patch.dict(os.environ, environment, clear=True), \
                     patch.object(cargador, "importar", return_value=counts) as load, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-                self.assertEqual(cargador.main(arguments), 0)
+                self.assertEqual(cargador.main([]), 0)
                 load.assert_called_once_with(Path(".importacion/csv"), expected)
 
     def test_cli_acepta_carpeta_csv_y_reporta_errores_sin_exponer_credenciales(self):
         secret = "password=NO_PUBLICAR_CREDENCIAL"
         stderr = StringIO()
-        with patch.object(cargador, "importar", side_effect=psycopg.OperationalError(secret)) as load, \
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://usuario:secreto@host/db"}, clear=True), \
+                patch.object(cargador, "importar", side_effect=psycopg.OperationalError(secret)) as load, \
                 redirect_stdout(StringIO()), redirect_stderr(stderr):
-            result = cargador.main(["--csv", str(self.folder), "--database-url", "postgresql://usuario:secreto@host/db"])
+            result = cargador.main(["--csv", str(self.folder)])
         self.assertEqual(result, 1)
         load.assert_called_once_with(self.folder, "postgresql://usuario:secreto@host/db")
         self.assertNotIn("NO_PUBLICAR_CREDENCIAL", stderr.getvalue())
         self.assertNotIn("usuario:secreto", stderr.getvalue())
         self.assertTrue(stderr.getvalue())
+
+    def test_cli_rechaza_database_url_por_argumento_antes_de_importar(self):
+        counts = {"juegosBase": 1, "juegosExpansion": 1, "juegosTotal": 2, "ejemplaresTotal": 3, "siguienteIdJuego": 3}
+        with patch.object(cargador, "importar", return_value=counts) as load, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                cargador.main(["--database-url", "postgresql://host.invalid/db"])
+        self.assertEqual(error.exception.code, 2)
+        load.assert_not_called()
 
     def test_cli_fallo_de_datos_no_afirma_que_importo_registros(self):
         stdout, stderr = StringIO(), StringIO()

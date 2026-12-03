@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import os
 from pathlib import Path
@@ -164,8 +165,6 @@ def json_errores(errores: list) -> str:
     Returns:
         str: Representación JSON que conserva los caracteres del idioma original.
     """
-    import json
-
     return json.dumps(errores, ensure_ascii=False)
 
 
@@ -248,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Args:
         argv: Argumentos de la CLI; None utiliza los del proceso. La conexión se
-            toma de --database-url, DATABASE_URL o Supabase local, en ese orden.
+            toma de DATABASE_URL o Supabase local, en ese orden.
 
     Returns:
         int: 0 si la importación terminó o 1 ante errores capturados.
@@ -258,9 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description="Importa los tres CSV normalizados en una base con Juego/Ejemplar vacías.")
     parser.add_argument("--csv", type=Path, default=Path(".importacion/csv"), help="Carpeta de juegos_base.csv, expansiones.csv y ejemplares.csv.")
-    parser.add_argument("--database-url", help="Conexión SQL; usa DATABASE_URL o Supabase local si se omite.")
     args = parser.parse_args(argv)
-    database_url = args.database_url or os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+    database_url = os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
     try:
         import psycopg
 

@@ -157,6 +157,13 @@ class NormalizarTests(unittest.TestCase):
             ("Guardado.\nINCOMPLETO. Pendiente de revisión.", None, "Incompleto"),
             ("Completo", "Comentario contrario", "Completo"),
             ("Guardado. Incompleto", None, "Incompleto"),
+            ("Incompleto\nFalta una ficha", None, "Incompleto"),
+            ("Incompleto, falta X", "Comentario contrario", "Incompleto"),
+            ("Incompleto - falta algo", None, "Incompleto"),
+            ("Incompleto y sin manual", None, "Incompleto"),
+            ("Guardado.\n iNcOmPlEtO, falta una ficha", None, "Incompleto"),
+            ("Completo y protegido.", "Falta una pieza", "Completo"),
+            ("Completo. La ficha anterior dice incompleto", None, "Completo"),
         ]
         self.escribir([{"Situación": situation, "Comentario": comment}
                        for situation, comment, _ in cases])
@@ -169,6 +176,7 @@ class NormalizarTests(unittest.TestCase):
                 self.assertEqual(copy["estadoCompletitud"], expected)
                 self.assertEqual(copy["situacion"], situation.strip())
                 self.assertEqual(copy["comentarios"], comment)
+        self.assertNotIn("completitud_sin_etiqueta", self.codigos(result, nivel="advertencia"))
 
     def test_sin_etiqueta_independiente_es_completo_aunque_comentario_diga_que_falta_una_pieza(self):
         cases = [
@@ -177,8 +185,8 @@ class NormalizarTests(unittest.TestCase):
             ("Guardado en bodega.", "   "),
             ("Descompleto.", None),
             ("Recompleto.", "Falta una pieza"),
-            ("Completo y protegido.", "Falta una pieza"),
-            ("Dice Incompleto. en la caja", None),
+            ("Desincompleto.", None),
+            ("Incompletos.", "Falta una pieza"),
         ]
         self.escribir([{"Situación": situation, "Comentario": comment}
                        for situation, comment in cases])
@@ -192,9 +200,36 @@ class NormalizarTests(unittest.TestCase):
                 self.assertEqual(copy["situacion"], situation)
                 self.assertEqual(copy["comentarios"], comment.strip() or None if comment else None)
         self.assertEqual(result["informe"]["conteosOperativos"]["completitud"], {"Completo": len(cases)})
+        self.assertNotIn("completitud_sin_etiqueta", self.codigos(result, nivel="advertencia"))
+
+    def test_mencion_de_incompleto_sin_etiqueta_advierte_y_conserva_default(self):
+        situations = (
+            "Faltan piezas, incompleto",
+            "El juego está INCOMPLETO",
+            "Dice Incompleto. en la caja",
+            "Observación: incompleto\nFalta una ficha",
+        )
+        self.escribir([{"Situación": situation, "Comentario": "Comentario preservado"}
+                       for situation in situations])
+        result = self.preparar()
+        self.assertApto(result)
+        by_qr = {item["idEjemplar"]: item for item in result["ejemplares"]}
+        for index, situation in enumerate(situations, 1):
+            with self.subTest(situation=situation):
+                copy = by_qr[f"QR-{index}"]
+                self.assertEqual(copy["estadoCompletitud"], "Completo")
+                self.assertEqual(copy["situacion"], situation)
+                self.assertEqual(copy["comentarios"], "Comentario preservado")
+        warnings = [item for item in result["incidencias"]
+                    if item["codigo"] == "completitud_sin_etiqueta"]
+        self.assertEqual(len(warnings), len(situations))
+        self.assertTrue(all(item["nivel"] == "advertencia" for item in warnings))
+        self.assertEqual({(item["fila"], item["origenId"]) for item in warnings},
+                         {(index + 1, f"origen-{index}") for index in range(1, len(situations) + 1)})
 
     def test_etiquetas_de_completitud_contradictorias_bloquean_exportacion(self):
-        for situation in ("Completo. Incompleto.", "INCOMPLETO.\ncOmPlEtO"):
+        for situation in ("Completo. Incompleto.", "INCOMPLETO.\ncOmPlEtO",
+                          "Completo, protegido.\nIncompleto y sin manual"):
             with self.subTest(situation=situation):
                 self.escribir([{"Situación": situation}])
                 result = self.preparar()
