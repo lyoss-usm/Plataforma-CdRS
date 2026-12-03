@@ -15,7 +15,14 @@ import { notificaciones } from '$lib/stores/notificaciones.svelte';
 export type ApiPrestamos = typeof apiPrestamos;
 
 /**
- * Modelo de pantalla del cajero (wiki § 1, #17): juego → solicitante → documento → confirmar.
+ * Qué ofrece la pantalla según el juego cargado: sin juego, prestarlo (En bodega), recibir su
+ * devolución (Prestado) o nada (Para revisar, Perdido, Con su dueño: la ficha explica por qué).
+ */
+export type ModoCajero = 'vacio' | 'prestar' | 'devolver' | 'bloqueado';
+
+/**
+ * Modelo de pantalla del cajero (wiki § 1, #17): el juego decide el flujo (`modo`). Para prestar:
+ * juego → solicitante → documento → confirmar; para devolver, basta el juego.
  * Guarda el estado del mesón y el orden del flujo; `CajeroPos.svelte` solo dibuja. Las reglas
  * (prestable, suspensión, préstamo activo) las vuelve a validar la RPC.
  */
@@ -26,8 +33,6 @@ export class Cajero {
 	errorBusqueda = $state<string | null>(null);
 	buscandoFicha = $state(false);
 	enviando = $state(false);
-
-	qrAbierto = $state(false);
 
 	documento = $state<Documento | null>(null);
 	rutEntrada = $state('');
@@ -44,7 +49,12 @@ export class Cajero {
 	errorIniciar = $state<string | null>(null);
 
 	prestable = $derived(this.ficha !== null && this.ficha.ejemplar.estadoEjemplar === 'En bodega');
-	prestamoAterminar = $derived(this.prestamoPersona ?? this.prestamoFicha);
+	modo = $derived.by((): ModoCajero => {
+		if (!this.ficha) return 'vacio';
+		if (this.prestable) return 'prestar';
+		if (this.ficha.ejemplar.estadoEjemplar === 'Prestado' && this.prestamoFicha) return 'devolver';
+		return 'bloqueado';
+	});
 	listo = $derived(
 		Boolean(
 			this.ficha && this.prestable && this.sansano && this.documento && this.suspension === null
@@ -91,7 +101,6 @@ export class Cajero {
 	}
 
 	alEscaneado(id: string) {
-		this.qrAbierto = false;
 		this.errorIniciar = null;
 		void this.#usarFicha(id);
 	}
@@ -195,22 +204,17 @@ export class Cajero {
 		this.errorIniciar = null;
 	}
 
-	cargarSolicitanteDePrestamo() {
-		if (!this.prestamoFicha) {
-			return;
-		}
-
-		this.documento = this.prestamoFicha.prestamo.tipoDocumento;
-		void this.#cargarSolicitante(this.prestamoFicha.sansano.rutSansano);
+	/** Devolución del juego cargado (modo `devolver`). */
+	devolverJuego() {
+		if (this.prestamoFicha) void this.#devolver(this.prestamoFicha);
 	}
 
-	async terminarYCargar() {
-		const activo = this.prestamoAterminar;
+	/** Devolución del préstamo que ya tiene el solicitante identificado (no impide prestarle otro). */
+	devolverDelSolicitante() {
+		if (this.prestamoPersona) void this.#devolver(this.prestamoPersona);
+	}
 
-		if (!activo) {
-			return;
-		}
-
+	async #devolver(activo: PrestamoEnCurso) {
 		const devolucion: DevolucionDto = {
 			idPrestamo: activo.prestamo.idPrestamo,
 			estadoFinal: 'Para revisar'
@@ -227,9 +231,9 @@ export class Cajero {
 		}
 
 		notificaciones.mostrar(
-			'info',
-			`Préstamo #${activo.prestamo.idPrestamo} terminado`,
-			`${activo.ejemplar.idEjemplar} ${activo.juego.nombreJuego} terminó con ${activo.sansano.nombreSansano} y quedó «Para revisar». Escanea el juego nuevo para darle otro préstamo.`,
+			'success',
+			'Devolución registrada',
+			`${activo.juego.nombreJuego} (${activo.ejemplar.idEjemplar}) volvió de ${activo.sansano.nombreSansano} y quedó «Para revisar».`,
 			{ duracion: 8000 }
 		);
 
@@ -267,7 +271,7 @@ export class Cajero {
 
 		notificaciones.mostrar(
 			'success',
-			`Préstamo #${respuesta.dato.idPrestamo} iniciado`,
+			`Préstamo #${respuesta.dato.idPrestamo} registrado`,
 			`${fichaActual.ejemplar.idEjemplar} ${fichaActual.juego.nombreJuego} con ${solicitante.nombreSansano}. El ejemplar quedó en «Prestado».`
 		);
 

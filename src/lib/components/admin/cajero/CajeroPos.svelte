@@ -4,10 +4,9 @@
 	import Dropdown from '../primitives/Dropdown.svelte';
 	import StatusBadge from '../primitives/StatusBadge.svelte';
 	import FichaJuego from './FichaJuego.svelte';
-	import QrEscaneoModal from './QrEscaneoModal.svelte';
 	import AltaSansanoModal from './AltaSansanoModal.svelte';
 	import IdentificadorInput from '$lib/components/forms/IdentificadorInput.svelte';
-	import { LARGO_RUT, type Documento } from '$lib/schemas';
+	import { LARGO_RUT, type Documento, type EstadoEjemplar } from '$lib/schemas';
 	import { formatearRut } from '$lib/data/junta.svelte';
 	import { Cajero } from '$lib/stores/cajero.svelte';
 	import { escaner } from '$lib/stores/escaner.svelte';
@@ -27,6 +26,18 @@
 		const id = escaner.tomar();
 		if (id) cajero.alEscaneado(id);
 	});
+
+	// Por qué no se puede hacer nada con el juego (modo `bloqueado`), dicho para el mesón.
+	const motivoBloqueo: Partial<Record<EstadoEjemplar, string>> = {
+		'Para revisar':
+			'Este juego volvió de un préstamo y falta revisarlo. Hasta que alguien confirme que está completo no se puede prestar.',
+		Perdido:
+			'Este juego está marcado como perdido. Si apareció, avisa a un Senior para que lo actualice en Inventario.',
+		'Con su dueño':
+			'Este juego es externo y está con su dueño. No se presta hasta que vuelva al club.',
+		Prestado:
+			'Figura como prestado, pero no se encontró su préstamo activo. Avisa a un Senior para que lo revise.'
+	};
 
 	function fechaCorta(iso: string): string {
 		return new Date(iso).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });
@@ -59,21 +70,55 @@
 				</button>
 			</div>
 
-			{#if cajero.prestamoFicha}
-				<div
-					class="text-body-sm mt-2.5 flex items-start gap-2 rounded-base border border-glass-border bg-black/20 p-2.5 text-on-surface-variant"
-				>
-					<Icon name="book-open" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-					<p class="min-w-0">
-						<span class="flex flex-wrap items-baseline gap-x-1">
-							<span>Está prestado a:</span>
-							<span class="font-semibold">{cajero.prestamoFicha.sansano.nombreSansano}</span>
-							<span>·</span>
-							<span class="font-mono">Préstamo #{cajero.prestamoFicha.prestamo.idPrestamo}</span>
-							<span class="text-on-surface-variant/80">
-								desde {fechaCorta(cajero.prestamoFicha.prestamo.fechaRetiro)}.
-							</span>
+			{#if cajero.modo === 'devolver' && cajero.prestamoFicha}
+				{@const activo = cajero.prestamoFicha}
+				<div class="mt-3 rounded-base border border-primary/40 bg-primary/10 p-3">
+					<p class="text-body-md text-on-surface">
+						Prestado a <span class="font-semibold">{activo.sansano.nombreSansano}</span>
+						<span class="font-mono text-xs text-on-surface-variant">
+							({formatearRut(activo.sansano.rutSansano, activo.sansano.digitoVerificador)})
 						</span>
+					</p>
+					<p class="text-label-md text-on-surface-variant">
+						Desde el {fechaCorta(activo.prestamo.fechaRetiro)} · dejó {activo.prestamo
+							.tipoDocumento === 'Otro'
+							? 'otro documento'
+							: activo.prestamo.tipoDocumento}
+					</p>
+				</div>
+
+				{#if cajero.errorIniciar}
+					<p
+						class="text-body-sm mt-3 rounded-base border border-error/40 bg-error/15 p-2.5 text-error"
+						role="alert"
+					>
+						{cajero.errorIniciar}
+					</p>
+				{/if}
+
+				<button
+					type="button"
+					onclick={() => cajero.devolverJuego()}
+					disabled={cajero.enviando}
+					class="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
+				>
+					{#if cajero.enviando}
+						<Icon name="loader-circle" class="h-4 w-4 animate-spin" strokeWidth={2} />
+						Registrando...
+					{:else}
+						<Icon name="arrow-left-right" class="h-4 w-4" strokeWidth={2} />
+						Registrar devolución
+					{/if}
+				</button>
+			{:else if cajero.modo === 'bloqueado'}
+				<div
+					class="text-body-sm mt-3 flex items-start gap-2 rounded-base border border-tertiary/40 bg-tertiary/10 p-3 text-tertiary"
+					role="status"
+				>
+					<Icon name="circle-alert" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+					<p>
+						{motivoBloqueo[cajero.ficha.ejemplar.estadoEjemplar] ??
+							`Este juego está «${cajero.ficha.ejemplar.estadoEjemplar}» y no se puede prestar.`}
 					</p>
 				</div>
 			{/if}
@@ -122,7 +167,7 @@
 
 			<button
 				type="button"
-				onclick={() => (cajero.qrAbierto = true)}
+				onclick={() => escaner.abrir()}
 				class="mt-3 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow"
 			>
 				<Icon name="scan-line" class="h-5 w-5" strokeWidth={1.8} />
@@ -131,151 +176,153 @@
 		{/if}
 	</section>
 
-	<section class="rounded-base border border-glass-border surface-level-1 p-4 sm:p-5">
-		<div class="mb-3 flex items-center gap-2">
-			<span
-				class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-xs font-semibold text-primary"
-				aria-hidden="true"
-			>
-				2
-			</span>
-			<h2 class="font-display text-body-lg font-semibold text-on-surface">Solicitante</h2>
-		</div>
-
-		{#if cajero.prestamoFicha}
-			<button
-				type="button"
-				onclick={() => cajero.cargarSolicitanteDePrestamo()}
-				class="mb-3 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow"
-			>
-				<Icon name="user-plus" class="h-5 w-5" strokeWidth={1.8} />
-				Cargar solicitante de este préstamo
-			</button>
-		{/if}
-
-		{#if cajero.sansano}
-			<div class="relative rounded-base border border-glass-border surface-level-1 p-3">
-				<div class="flex flex-wrap items-center justify-between gap-2 pr-10 md:pr-0">
-					<div class="min-w-0">
-						<p class="font-display text-body-lg font-semibold text-on-surface">
-							{cajero.sansano.nombreSansano}
-						</p>
-						<p class="font-mono text-xs text-on-surface-variant">
-							{formatearRut(cajero.sansano.rutSansano, cajero.sansano.digitoVerificador)} · Rol
-							{cajero.sansano.rolSansano}
-						</p>
-						<p class="text-body-sm text-on-surface-variant">{cajero.sansano.correoInstitucional}</p>
-					</div>
-					<div class="flex items-center gap-2">
-						{#if cajero.suspension}
-							<StatusBadge tone="error">
-								<Icon name="ban" class="h-3 w-3" strokeWidth={2} /> Suspendido
-							</StatusBadge>
-						{:else}
-							<StatusBadge tone="success">Sin suspensiones</StatusBadge>
-						{/if}
-						<button
-							type="button"
-							onclick={() => cajero.limpiarSolicitante()}
-							aria-label="Cambiar de solicitante"
-							class="absolute top-2 right-2 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-base border border-glass-border bg-surface-container-lowest text-on-surface-variant transition hover:bg-white/5 hover:text-on-surface md:relative md:top-auto md:right-auto md:z-auto"
-						>
-							<Icon name="x" class="h-4 w-4" strokeWidth={1.8} />
-						</button>
-					</div>
-				</div>
+	{#if cajero.modo === 'vacio' || cajero.modo === 'prestar'}
+		<section class="rounded-base border border-glass-border surface-level-1 p-4 sm:p-5">
+			<div class="mb-3 flex items-center gap-2">
+				<span
+					class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-xs font-semibold text-primary"
+					aria-hidden="true"
+				>
+					2
+				</span>
+				<h2 class="font-display text-body-lg font-semibold text-on-surface">Solicitante</h2>
 			</div>
 
-			{#if cajero.prestamoPersona}
-				<div
-					class="text-body-sm mt-2.5 flex items-start gap-2 rounded-base border border-glass-border bg-black/20 p-2.5 text-on-surface-variant"
-				>
-					<Icon name="book-open" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-					<p class="min-w-0">
-						<span class="flex flex-wrap items-baseline gap-x-1">
-							<span>Tiene el préstamo activo #{cajero.prestamoPersona.prestamo.idPrestamo}:</span>
-							<span class="font-mono">{cajero.prestamoPersona.ejemplar.idEjemplar}</span>
-							<span>{cajero.prestamoPersona.juego.nombreJuego}</span>
-							<span class="text-on-surface-variant/80">
-								desde {fechaCorta(cajero.prestamoPersona.prestamo.fechaRetiro)}.
+			{#if cajero.sansano}
+				<div class="relative rounded-base border border-glass-border surface-level-1 p-3">
+					<div class="flex flex-wrap items-center justify-between gap-2 pr-10 md:pr-0">
+						<div class="min-w-0">
+							<p class="font-display text-body-lg font-semibold text-on-surface">
+								{cajero.sansano.nombreSansano}
+							</p>
+							<p class="font-mono text-xs text-on-surface-variant">
+								{formatearRut(cajero.sansano.rutSansano, cajero.sansano.digitoVerificador)} · Rol
+								{cajero.sansano.rolSansano}
+							</p>
+							<p class="text-body-sm text-on-surface-variant">
+								{cajero.sansano.correoInstitucional}
+							</p>
+						</div>
+						<div class="flex items-center gap-2">
+							{#if cajero.suspension}
+								<StatusBadge tone="error">
+									<Icon name="ban" class="h-3 w-3" strokeWidth={2} /> Suspendido
+								</StatusBadge>
+							{:else}
+								<StatusBadge tone="success">Sin suspensiones</StatusBadge>
+							{/if}
+							<button
+								type="button"
+								onclick={() => cajero.limpiarSolicitante()}
+								aria-label="Cambiar de solicitante"
+								class="absolute top-2 right-2 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-base border border-glass-border bg-surface-container-lowest text-on-surface-variant transition hover:bg-white/5 hover:text-on-surface md:relative md:top-auto md:right-auto md:z-auto"
+							>
+								<Icon name="x" class="h-4 w-4" strokeWidth={1.8} />
+							</button>
+						</div>
+					</div>
+				</div>
+
+				{#if cajero.prestamoPersona}
+					{@const activo = cajero.prestamoPersona}
+					<div
+						class="mt-2.5 rounded-base border border-glass-border bg-black/20 p-2.5 text-on-surface-variant"
+					>
+						<p class="text-body-sm flex items-start gap-2">
+							<Icon name="book-open" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+							<span class="min-w-0">
+								Ya tiene prestado <span class="font-semibold">{activo.juego.nombreJuego}</span>
+								<span class="font-mono text-xs">({activo.ejemplar.idEjemplar})</span>
+								desde el {fechaCorta(activo.prestamo.fechaRetiro)}. Puede llevar otro igual; si lo
+								trae de vuelta, registra la devolución aquí.
 							</span>
-						</span>
-					</p>
-				</div>
-			{/if}
-		{:else}
-			<FormField
-				label="RUT del solicitante"
-				htmlFor="cajero-rut"
-				hint="Se crea el sansano al instante si no está registrado."
-				error={cajero.errorRut}
-			>
-				<div class="flex gap-2">
-					<IdentificadorInput
-						id="cajero-rut"
-						bind:value={cajero.rutEntrada}
-						largoMaximo={LARGO_RUT}
-						oninput={() => {
-							cajero.errorRut = null;
-							cajero.noExiste = false;
-						}}
-						onkeydown={(e) => {
-							if (e.key === 'Enter') cajero.identificar();
-						}}
-						placeholder="12345678-9"
-						enterkeyhint="go"
-						autocomplete="off"
-						spellcheck="false"
-						aria-invalid={cajero.errorRut !== null}
-						aria-describedby={cajero.errorRut ? 'cajero-rut-error' : undefined}
-						class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 font-mono text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
-					/>
-
-					<button
-						type="button"
-						onclick={() => cajero.identificar()}
-						disabled={cajero.buscandoSansano}
-						aria-label="Identificar por RUT"
-						class="flex w-12 shrink-0 cursor-pointer items-center justify-center self-stretch rounded-base border border-primary/50 bg-primary/10 text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
-					>
-						<Icon
-							name={cajero.buscandoSansano ? 'loader-circle' : 'search'}
-							class="h-5 w-5 {cajero.buscandoSansano ? 'animate-spin' : ''}"
-							strokeWidth={1.8}
+						</p>
+						<button
+							type="button"
+							onclick={() => cajero.devolverDelSolicitante()}
+							disabled={cajero.enviando}
+							class="mt-2.5 inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border border-glass-border px-4 py-2 text-body-md font-semibold text-on-surface transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40"
+						>
+							<Icon name="arrow-left-right" class="h-4 w-4" strokeWidth={1.8} />
+							Registrar devolución de {activo.juego.nombreJuego}
+						</button>
+					</div>
+				{/if}
+			{:else}
+				<FormField
+					label="RUT del solicitante"
+					htmlFor="cajero-rut"
+					hint="Se crea el sansano al instante si no está registrado."
+					error={cajero.errorRut}
+				>
+					<div class="flex gap-2">
+						<IdentificadorInput
+							id="cajero-rut"
+							bind:value={cajero.rutEntrada}
+							largoMaximo={LARGO_RUT}
+							oninput={() => {
+								cajero.errorRut = null;
+								cajero.noExiste = false;
+							}}
+							onkeydown={(e) => {
+								if (e.key === 'Enter') cajero.identificar();
+							}}
+							placeholder="12345678-9"
+							enterkeyhint="go"
+							autocomplete="off"
+							spellcheck="false"
+							aria-invalid={cajero.errorRut !== null}
+							aria-describedby={cajero.errorRut ? 'cajero-rut-error' : undefined}
+							class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 font-mono text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
 						/>
-					</button>
-				</div>
-			</FormField>
 
-			{#if cajero.noExiste}
-				<div class="mt-3 rounded-base border border-glass-border bg-black/20 p-3">
-					<p class="text-body-sm text-on-surface-variant">
-						El RUT no está registrado en el club. Créalo al instante para continuar con el préstamo.
-					</p>
-					<button
-						type="button"
-						onclick={() => (cajero.altaAbierta = true)}
-						class="mt-2.5 inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-4 py-2 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow"
-					>
-						<Icon name="user-plus" class="h-4 w-4" strokeWidth={1.8} />
-						Crear al instante
-					</button>
-				</div>
+						<button
+							type="button"
+							onclick={() => cajero.identificar()}
+							disabled={cajero.buscandoSansano}
+							aria-label="Identificar por RUT"
+							class="flex w-12 shrink-0 cursor-pointer items-center justify-center self-stretch rounded-base border border-primary/50 bg-primary/10 text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
+						>
+							<Icon
+								name={cajero.buscandoSansano ? 'loader-circle' : 'search'}
+								class="h-5 w-5 {cajero.buscandoSansano ? 'animate-spin' : ''}"
+								strokeWidth={1.8}
+							/>
+						</button>
+					</div>
+				</FormField>
+
+				{#if cajero.noExiste}
+					<div class="mt-3 rounded-base border border-glass-border bg-black/20 p-3">
+						<p class="text-body-sm text-on-surface-variant">
+							El RUT no está registrado en el club. Créalo al instante para continuar con el
+							préstamo.
+						</p>
+						<button
+							type="button"
+							onclick={() => (cajero.altaAbierta = true)}
+							class="mt-2.5 inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-4 py-2 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow"
+						>
+							<Icon name="user-plus" class="h-4 w-4" strokeWidth={1.8} />
+							Crear al instante
+						</button>
+					</div>
+				{/if}
 			{/if}
-		{/if}
 
-		<div class="mt-4">
-			<Dropdown
-				label="Documento retenido"
-				items={documentos}
-				value={cajero.documento}
-				onchange={(valor) => cajero.elegirDocumento(valor as Documento)}
-				placeholder="Carnet · TNE · TUI · Otro (si no deja ninguno)"
-			/>
-		</div>
-	</section>
+			<div class="mt-4">
+				<Dropdown
+					label="Documento retenido"
+					items={documentos}
+					value={cajero.documento}
+					onchange={(valor) => cajero.elegirDocumento(valor as Documento)}
+					placeholder="Carnet · TNE · TUI · Otro (si no deja ninguno)"
+				/>
+			</div>
+		</section>
+	{/if}
 
-	{#if cajero.ficha}
+	{#if cajero.modo === 'prestar' && cajero.ficha}
 		<section class="rounded-base border border-glass-border surface-level-1 p-4 sm:p-5">
 			<div class="mb-3 flex items-center gap-2">
 				<span
@@ -344,18 +391,7 @@
 				</li>
 			</ul>
 
-			{#if !cajero.prestable && cajero.prestamoFicha === null}
-				<div
-					class="text-body-sm mt-3 flex items-start gap-2 rounded-base border border-error/40 bg-error/15 p-3 text-error"
-					role="alert"
-				>
-					<Icon name="circle-alert" class="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-					<p>
-						No se puede prestar: el ejemplar está «{cajero.ficha.ejemplar.estadoEjemplar}». Elige
-						otra copia o escanea otro juego.
-					</p>
-				</div>
-			{:else if cajero.suspension}
+			{#if cajero.suspension}
 				<div
 					class="text-body-sm mt-3 flex items-start gap-2 rounded-base border border-error/40 bg-error/15 p-3 text-error"
 					role="alert"
@@ -393,32 +429,21 @@
 
 			<button
 				type="button"
-				onclick={() => (cajero.prestamoAterminar ? cajero.terminarYCargar() : cajero.iniciar())}
-				disabled={(!cajero.prestamoAterminar && !cajero.listo) || cajero.enviando}
+				onclick={() => cajero.iniciar()}
+				disabled={!cajero.listo || cajero.enviando}
 				class="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
 			>
 				{#if cajero.enviando}
 					<Icon name="loader-circle" class="h-4 w-4 animate-spin" strokeWidth={2} />
 					Registrando en la base de datos...
 				{:else}
-					<Icon
-						name={cajero.prestamoAterminar ? 'arrow-left-right' : 'check'}
-						class="h-4 w-4"
-						strokeWidth={2}
-					/>
-					{cajero.prestamoAterminar ? 'Terminar préstamo y prestar otro juego' : 'Iniciar préstamo'}
+					<Icon name="check" class="h-4 w-4" strokeWidth={2} />
+					Registrar préstamo
 				{/if}
 			</button>
 		</section>
 	{/if}
 </div>
-
-{#if cajero.qrAbierto}
-	<QrEscaneoModal
-		oncerrar={() => (cajero.qrAbierto = false)}
-		onresultado={(id) => cajero.alEscaneado(id)}
-	/>
-{/if}
 
 {#if cajero.altaAbierta}
 	<AltaSansanoModal

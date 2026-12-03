@@ -5,7 +5,7 @@
 
 <SectionPage
 	title="Préstamos"
-	description="Préstamos presenciales en Juntas Masivas: se retiene un documento del solicitante (usa «Otro» si no deja ninguno)."
+	description="Escanea o escribe el código del juego: la pantalla muestra si toca prestarlo o recibir su devolución."
 >
 	<CajeroPos />
 </SectionPage>
