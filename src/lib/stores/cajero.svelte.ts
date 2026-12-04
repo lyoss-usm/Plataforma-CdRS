@@ -2,6 +2,7 @@ import * as apiPrestamos from '$lib/api/prestamos';
 import * as apiInventario from '$lib/api/inventario';
 import type { Resultado } from '$lib/api/cliente';
 import { parsearRut, formatearRut, type DatosAltaSansano } from '$lib/data/junta.svelte';
+import { comentarioConFaltantes } from '$lib/data/estados';
 import type {
 	BusquedaSolicitante,
 	DevolucionDto,
@@ -124,7 +125,10 @@ export class Cajero {
 	#revisar: Revisar;
 	#revisionSimulada: boolean;
 
-	#inventario: { juegos: Juego[]; ejemplares: Ejemplar[] };
+	/** Se actualiza con cada cambio confirmado, para que la búsqueda no muestre estados viejos. */
+	#inventario = $state<{ juegos: Juego[]; ejemplares: Ejemplar[] }>({ juegos: [], ejemplares: [] });
+	/** Consulta de ficha vigente: una respuesta de una consulta anterior no pisa el juego cargado. */
+	#consulta = 0;
 
 	/** `api` y `revisar` son reemplazables por dobles en las pruebas. */
 	constructor({
@@ -171,10 +175,12 @@ export class Cajero {
 	});
 
 	async #usarFicha(id: string) {
+		const consulta = ++this.#consulta;
 		this.busqueda = id;
 		this.cancelarRevision();
 		this.buscandoFicha = true;
 		const respuesta = await this.#api.buscarEjemplar(id);
+		if (consulta !== this.#consulta) return;
 		this.buscandoFicha = false;
 
 		if (!respuesta.ok) {
@@ -188,6 +194,7 @@ export class Cajero {
 		}
 
 		const { ficha } = respuesta.dato;
+		this.#guardarCopia(ficha.ejemplar);
 		this.ficha = { ...ficha, ejemplar: simulacion.aplicar(ficha.ejemplar) };
 		this.prestamoFicha = respuesta.dato.prestamoActivo;
 		this.errorBusqueda = null;
@@ -333,6 +340,8 @@ export class Cajero {
 	}
 
 	limpiarFicha() {
+		this.#consulta++;
+		this.buscandoFicha = false;
 		this.ficha = null;
 		this.prestamoFicha = null;
 		this.busqueda = '';
@@ -360,56 +369,26 @@ export class Cajero {
 
 	/** «Sí, está completo»: el juego queda disponible en bodega. */
 	async marcarCompleto() {
-		if (this.modo === 'devolver' && this.prestamoFicha) {
-			const activo = this.prestamoFicha;
-			if (!(await this.#devolver(activo, 'En bodega'))) return;
-			this.#avisar(
-				'Devolución registrada',
-				`${this.#nombre(activo)} volvió de ${activo.sansano.nombreSansano} y quedó disponible.`
-			);
-			this.limpiarFicha();
-			return;
-		}
-
-		if (this.ficha && this.revisable) {
-			await this.#revisarCargado({ estadoEjemplar: 'En bodega', estadoCompletitud: 'Completo' });
-		}
-	}
-
-	/** «Faltan piezas»: el juego vuelve a bodega marcado Incompleto con lo que falta (§ 1.4). */
-	async guardarFaltantes() {
-		const comentarios = this.faltantes.trim();
-
-		if (!comentarios) {
-			this.errorFaltantes = 'Escribe qué falta, p. ej. «faltan 2 dados y una carta».';
-			return;
-		}
-
 		const cambios: EdicionEjemplarDto = {
 			estadoEjemplar: 'En bodega',
-			estadoCompletitud: 'Incompleto',
-			comentarios
+			estadoCompletitud: 'Completo'
 		};
 
 		if (this.modo === 'devolver' && this.prestamoFicha) {
 			const activo = this.prestamoFicha;
-			if (!(await this.#devolver(activo, 'En bodega'))) return;
+			const titulo = 'Devolución registrada';
+			const mensaje = `${this.#nombre(activo)} volvió de ${activo.sansano.nombreSansano} y quedó disponible.`;
 
-			const marcado = await this.#revisar(
-				{ ...activo.ejemplar, estadoEjemplar: 'En bodega' },
-				cambios
-			);
-			if (!marcado.ok) {
-				this.errorIniciar = `La devolución quedó registrada, pero no se pudo marcar como incompleto: ${marcado.error}`;
-				this.prestamoFicha = null;
+			// La devolución no toca la completitud: si estaba Incompleto, se guarda «Completo» revisándolo.
+			if (activo.ejemplar.estadoCompletitud !== 'Completo') {
+				await this.#devolverYRevisar(activo, cambios, titulo, mensaje);
 				return;
 			}
 
-			this.#avisar(
-				this.#titulo('Devolución registrada con faltantes'),
-				`${this.#nombre(activo)} quedó disponible y marcado como incompleto: «${comentarios}».`
-			);
-			this.limpiarFicha();
+			const consulta = this.#consulta;
+			if (!(await this.#devolver(activo, 'En bodega'))) return;
+			this.#avisar(titulo, mensaje);
+			if (consulta === this.#consulta) this.limpiarFicha();
 			return;
 		}
 
@@ -418,9 +397,41 @@ export class Cajero {
 		}
 	}
 
+	/** «Faltan piezas»: el juego vuelve a bodega marcado Incompleto con lo que falta (§ 1.4). */
+	async guardarFaltantes() {
+		const faltantes = this.faltantes.trim();
+
+		if (!faltantes) {
+			this.errorFaltantes = 'Escribe qué falta, p. ej. «faltan 2 dados y una carta».';
+			return;
+		}
+
+		const cambios = (ejemplar: Ejemplar): EdicionEjemplarDto => ({
+			estadoEjemplar: 'En bodega',
+			estadoCompletitud: 'Incompleto',
+			comentarios: comentarioConFaltantes(ejemplar.comentarios, faltantes)
+		});
+
+		if (this.modo === 'devolver' && this.prestamoFicha) {
+			const activo = this.prestamoFicha;
+			await this.#devolverYRevisar(
+				activo,
+				cambios(activo.ejemplar),
+				'Devolución registrada con faltantes',
+				`${this.#nombre(activo)} quedó disponible y marcado como incompleto: «${faltantes}».`
+			);
+			return;
+		}
+
+		if (this.ficha && this.revisable) {
+			await this.#revisarCargado(cambios(this.ficha.ejemplar));
+		}
+	}
+
 	/** «Revisar después»: la devolución queda registrada y el juego «Para revisar». */
 	async revisarDespues() {
 		const activo = this.prestamoFicha;
+		const consulta = this.#consulta;
 		if (!activo || !(await this.#devolver(activo, 'Para revisar'))) return;
 
 		this.#avisar(
@@ -428,7 +439,7 @@ export class Cajero {
 			`${this.#nombre(activo)} volvió de ${activo.sansano.nombreSansano} y quedó «Para revisar». Escanéalo cuando lo revises.`,
 			'info'
 		);
-		this.limpiarFicha();
+		if (consulta === this.#consulta) this.limpiarFicha();
 	}
 
 	/** Devolución del préstamo que ya tiene el solicitante identificado (no impide prestarle otro). */
@@ -441,7 +452,6 @@ export class Cajero {
 			`${this.#nombre(activo)} volvió y quedó «Para revisar». Escanéalo cuando lo revises.`,
 			'info'
 		);
-		this.prestamoPersona = null;
 	}
 
 	async #devolver(
@@ -460,25 +470,84 @@ export class Cajero {
 			return false;
 		}
 
+		// El mismo préstamo puede estar a la vista como ficha y como préstamo del solicitante.
+		const devuelto: Ejemplar = { ...activo.ejemplar, estadoEjemplar: estadoFinal };
+		this.#guardarCopia(devuelto);
+		if (this.prestamoPersona?.prestamo.idPrestamo === devolucion.idPrestamo) {
+			this.prestamoPersona = null;
+		}
+		if (this.ficha && this.prestamoFicha?.prestamo.idPrestamo === devolucion.idPrestamo) {
+			this.ficha = { ...this.ficha, ejemplar: devuelto };
+			this.prestamoFicha = null;
+		}
+
 		return true;
+	}
+
+	/**
+	 * Devolución con revisión (§ 1.4): primero queda «Para revisar» y la revisión lo deja en bodega.
+	 * Si la revisión falla, el juego no queda disponible por error: sigue «Para revisar» con la
+	 * pregunta abierta, y reintentar guarda solo la revisión.
+	 */
+	async #devolverYRevisar(
+		activo: PrestamoEnCurso,
+		cambios: EdicionEjemplarDto,
+		titulo: string,
+		mensaje: string
+	) {
+		const consulta = this.#consulta;
+		if (!(await this.#devolver(activo, 'Para revisar'))) return;
+
+		this.enviando = true;
+		const respuesta = await this.#revisar(
+			{ ...activo.ejemplar, estadoEjemplar: 'Para revisar' },
+			cambios
+		);
+		this.enviando = false;
+		const vigente = consulta === this.#consulta;
+
+		if (!respuesta.ok) {
+			const error = `La devolución quedó registrada, pero no se pudo guardar la revisión (${respuesta.error}). ${this.#nombre(activo)} quedó «Para revisar»: inténtalo de nuevo.`;
+			if (vigente) this.errorIniciar = error;
+			else notificaciones.mostrar('error', 'Revisión sin guardar', error, { duracion: 8000 });
+			return;
+		}
+
+		this.#revisado(respuesta.dato);
+		this.#avisar(this.#titulo(titulo), mensaje);
+		if (vigente) this.limpiarFicha();
 	}
 
 	async #revisarCargado(cambios: EdicionEjemplarDto) {
 		if (!this.ficha) return;
 		const ficha = this.ficha;
+		const consulta = this.#consulta;
 
 		this.enviando = true;
 		this.errorIniciar = null;
 		const respuesta = await this.#revisar(ficha.ejemplar, cambios);
 		this.enviando = false;
+		// Si mientras tanto se cargó otro juego, el resultado no lo reemplaza.
+		const vigente = consulta === this.#consulta;
 
 		if (!respuesta.ok) {
-			this.errorIniciar = respuesta.error;
+			if (vigente) this.errorIniciar = respuesta.error;
+			else {
+				notificaciones.mostrar(
+					'error',
+					'Revisión sin guardar',
+					`${this.#nombre(ficha)}: ${respuesta.error}`,
+					{ duracion: 8000 }
+				);
+			}
 			return;
 		}
 
-		this.ficha = { ...ficha, ejemplar: respuesta.dato };
-		this.cancelarRevision();
+		this.#revisado(respuesta.dato);
+		if (vigente) {
+			this.ficha = { ...ficha, ejemplar: respuesta.dato };
+			this.cancelarRevision();
+		}
 		this.#avisar(
 			this.#titulo('Revisión registrada'),
 			respuesta.dato.estadoCompletitud === 'Completo'
@@ -497,6 +566,17 @@ export class Cajero {
 		return `${juego.nombreJuego} (${ejemplar.idEjemplar})`;
 	}
 
+	/** Refleja en el inventario local (búsqueda por nombre, otras copias) un estado confirmado. */
+	#guardarCopia(ejemplar: Ejemplar) {
+		const i = this.#inventario.ejemplares.findIndex((e) => e.idEjemplar === ejemplar.idEjemplar);
+		if (i >= 0) this.#inventario.ejemplares[i] = ejemplar;
+	}
+
+	/** Lo simulado no llega a la DB: el inventario local se queda con el estado real. */
+	#revisado(ejemplar: Ejemplar) {
+		if (!this.#revisionSimulada) this.#guardarCopia(ejemplar);
+	}
+
 	#avisar(titulo: string, mensaje: string, tipo: 'success' | 'info' = 'success') {
 		notificaciones.mostrar(tipo, titulo, mensaje, { duracion: 8000 });
 	}
@@ -513,6 +593,7 @@ export class Cajero {
 
 		const fichaActual = this.ficha;
 		const solicitante = this.sansano;
+		const consulta = this.#consulta;
 		const prestamo: PrestamoJuntaDto = {
 			idEjemplar: fichaActual.ejemplar.idEjemplar,
 			rutSansano: solicitante.rutSansano,
@@ -535,7 +616,8 @@ export class Cajero {
 			`${fichaActual.ejemplar.idEjemplar} ${fichaActual.juego.nombreJuego} con ${solicitante.nombreSansano}. El ejemplar quedó en «Prestado».`
 		);
 
-		this.limpiarFicha();
+		this.#guardarCopia({ ...fichaActual.ejemplar, estadoEjemplar: 'Prestado' });
+		if (consulta === this.#consulta) this.limpiarFicha();
 		this.limpiarSolicitante();
 	}
 }

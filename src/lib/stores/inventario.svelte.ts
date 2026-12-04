@@ -2,6 +2,7 @@ import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import * as apiInventario from '$lib/api/inventario';
 import type { Resultado } from '$lib/api/cliente';
+import { comentarioConFaltantes } from '$lib/data/estados';
 import type {
 	AltaEjemplarDto,
 	CreateJuegoDto,
@@ -158,9 +159,9 @@ export class RevisionPendiente {
 	}
 
 	guardarFaltantes() {
-		const comentarios = this.faltantes.trim();
+		const faltantes = this.faltantes.trim();
 
-		if (!comentarios) {
+		if (!faltantes) {
 			this.errorFaltantes = 'Escribe qué falta, p. ej. «faltan 2 dados y una carta».';
 			return Promise.resolve();
 		}
@@ -168,7 +169,7 @@ export class RevisionPendiente {
 		return this.#guardar({
 			estadoEjemplar: 'En bodega',
 			estadoCompletitud: 'Incompleto',
-			comentarios
+			comentarios: comentarioConFaltantes(this.actual?.comentarios ?? null, faltantes)
 		});
 	}
 

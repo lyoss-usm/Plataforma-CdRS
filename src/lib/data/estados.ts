@@ -10,3 +10,12 @@ export const tonoEstadoEjemplar: Record<EstadoEjemplar, TonoEstado> = {
 	'Para revisar': 'warning',
 	'Con su dueño': 'neutral'
 };
+
+/**
+ * Comentario de un ejemplar al marcarlo Incompleto: suma lo que falta sin borrar lo que ya había
+ * (en los externos ahí va el dueño, p. ej. «Dueño: …»).
+ */
+export function comentarioConFaltantes(previo: string | null, faltantes: string): string {
+	const anterior = previo?.trim();
+	return anterior ? `${anterior} · Faltan: ${faltantes}` : faltantes;
+}
