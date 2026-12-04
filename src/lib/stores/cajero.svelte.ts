@@ -10,6 +10,7 @@ import type {
 	Ejemplar,
 	EstadoEjemplar,
 	FichaEjemplar,
+	Juego,
 	PrestamoEnCurso,
 	PrestamoJuntaDto,
 	Sansano,
@@ -39,6 +40,32 @@ export const revisarConInventario: Revisar = async (ejemplar, cambios) => {
 	const respuesta = await apiInventario.actualizarEjemplar(ejemplar.idEjemplar, cambios);
 	return respuesta.ok ? { ok: true, dato: respuesta.dato.ejemplar } : respuesta;
 };
+
+/** Juego que coincide con la búsqueda por nombre, con sus copias (las disponibles primero). */
+export interface Coincidencia {
+	juego: Juego;
+	ejemplares: Ejemplar[];
+}
+
+export interface OpcionesCajero {
+	api?: ApiPrestamos;
+	revisar?: Revisar;
+	/** La revisión no llega a la DB (cargo sin `inventario:editar`): se avisa solo en dev. */
+	revisionSimulada?: boolean;
+	/** Juegos y ejemplares para buscar por nombre en memoria (maqueta UX, sin endpoint). */
+	inventario?: { juegos: Juego[]; ejemplares: Ejemplar[] };
+}
+
+const MAX_COINCIDENCIAS = 8;
+
+/** Minúsculas y sin tildes, para comparar nombres («Catán» = «catan»). */
+function normalizar(texto: string): string {
+	return texto
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toLowerCase()
+		.trim();
+}
 
 /** Pregunta «¿Está completo?» abierta: elegir respuesta o escribir qué falta. */
 export type PasoRevision = 'completitud' | 'faltantes';
@@ -95,16 +122,40 @@ export class Cajero {
 	#revisar: Revisar;
 	#revisionSimulada: boolean;
 
+	#inventario: { juegos: Juego[]; ejemplares: Ejemplar[] };
+
 	/** `api` y `revisar` son reemplazables por dobles en las pruebas. */
-	constructor(
-		api: ApiPrestamos = apiPrestamos,
-		revisar: Revisar = revisarConInventario,
-		revisionSimulada = false
-	) {
+	constructor({
+		api = apiPrestamos,
+		revisar = revisarConInventario,
+		revisionSimulada = false,
+		inventario = { juegos: [], ejemplares: [] }
+	}: OpcionesCajero = {}) {
 		this.#api = api;
 		this.#revisar = revisar;
 		this.#revisionSimulada = revisionSimulada;
+		this.#inventario = inventario;
 	}
+
+	/** Juegos cuyo nombre contiene lo escrito (desde 2 letras), mientras no hay juego cargado. */
+	coincidencias = $derived.by((): Coincidencia[] => {
+		const texto = normalizar(this.busqueda);
+		if (this.ficha || texto.length < 2) return [];
+
+		const orden = (e: Ejemplar) => (e.estadoEjemplar === 'En bodega' ? 0 : 1);
+
+		return this.#inventario.juegos
+			.filter((juego) => normalizar(juego.nombreJuego).includes(texto))
+			.map((juego) => ({
+				juego,
+				ejemplares: this.#inventario.ejemplares
+					.filter((e) => e.idJuego === juego.idJuego)
+					.map((e) => simulacion.aplicar(e))
+					.sort((a, b) => orden(a) - orden(b))
+			}))
+			.filter(({ ejemplares }) => ejemplares.length > 0)
+			.slice(0, MAX_COINCIDENCIAS);
+	});
 
 	async #usarFicha(id: string) {
 		this.busqueda = id;
@@ -117,7 +168,9 @@ export class Cajero {
 			this.ficha = null;
 			this.prestamoFicha = null;
 			this.errorBusqueda =
-				respuesta.status === 404 ? `El código «${id}» no existe en el catálogo.` : respuesta.error;
+				respuesta.status === 404
+					? `No hay ningún juego con el código «${id}». Revisa el código impreso bajo el QR o búscalo por nombre.`
+					: respuesta.error;
 			return;
 		}
 
@@ -127,17 +180,37 @@ export class Cajero {
 		this.errorBusqueda = null;
 	}
 
+	/**
+	 * Enter en el buscador: un código exacto o una única copia que coincide se cargan al tiro; con
+	 * varias, la lista de coincidencias ya está a la vista; sin ninguna, se intenta como código.
+	 */
 	buscar() {
-		const id = this.busqueda.trim().toUpperCase();
+		const texto = this.busqueda.trim();
 
-		if (!id) {
+		if (!texto) {
 			this.ficha = null;
-			this.errorBusqueda = 'Ingresa el código del ejemplar (o escanéalo).';
+			this.errorBusqueda = 'Escribe el nombre o el código del juego (o escanéalo).';
 			return;
 		}
 
 		this.errorIniciar = null;
-		void this.#usarFicha(id);
+		const copias = this.coincidencias.flatMap((c) => c.ejemplares);
+		const exacto = this.#inventario.ejemplares.find((e) => e.idEjemplar === texto.toUpperCase());
+
+		if (exacto) {
+			void this.#usarFicha(exacto.idEjemplar);
+		} else if (copias.length === 1) {
+			void this.#usarFicha(copias[0].idEjemplar);
+		} else if (copias.length === 0 && !/\d/.test(texto)) {
+			this.errorBusqueda = `No hay juegos con «${texto}» en el nombre. Revisa cómo se escribe o usa el código impreso bajo el QR.`;
+		} else if (copias.length === 0) {
+			void this.#usarFicha(texto.toUpperCase());
+		}
+	}
+
+	elegir(idEjemplar: string) {
+		this.errorIniciar = null;
+		void this.#usarFicha(idEjemplar);
 	}
 
 	alEscaneado(id: string) {

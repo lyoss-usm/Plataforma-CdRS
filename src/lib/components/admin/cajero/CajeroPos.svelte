@@ -8,6 +8,8 @@
 	import IdentificadorInput from '$lib/components/forms/IdentificadorInput.svelte';
 	import { LARGO_RUT, type Documento, type EstadoEjemplar } from '$lib/schemas';
 	import { formatearRut } from '$lib/data/junta.svelte';
+	import { tonoEstadoEjemplar } from '$lib/data/estados';
+	import type { Ejemplar, Juego } from '$lib/schemas';
 	import { Cajero, revisarConInventario } from '$lib/stores/cajero.svelte';
 	import { adminSession } from '$lib/stores/adminSession.svelte';
 	import { escaner } from '$lib/stores/escaner.svelte';
@@ -22,11 +24,14 @@
 
 	// Revisar pide `inventario:editar`; sin él (Junior) la revisión se simula (maqueta UX).
 	const revisionReal = adminSession.puede('inventario:editar');
-	const cajero = new Cajero(
-		undefined,
-		revisionReal ? revisarConInventario : simulacion.revisarEjemplar,
-		!revisionReal
-	);
+	let { inventario }: { inventario: { juegos: Juego[]; ejemplares: Ejemplar[] } } = $props();
+
+	// svelte-ignore state_referenced_locally
+	const cajero = new Cajero({
+		revisar: revisionReal ? revisarConInventario : simulacion.revisarEjemplar,
+		revisionSimulada: !revisionReal,
+		inventario
+	});
 
 	// Código escaneado con el botón global «Escanear» (barra inferior o Inicio).
 	$effect(() => {
@@ -51,6 +56,19 @@
 		return new Date(iso).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });
 	}
 </script>
+
+{#snippet miniatura(juego: Juego)}
+	<span
+		class="flex h-12 w-10 shrink-0 items-center justify-center overflow-hidden rounded-base bg-surface-container-lowest"
+		aria-hidden="true"
+	>
+		{#if juego.pathImagen}
+			<img src={juego.pathImagen} alt="" class="h-full w-full object-cover" />
+		{:else}
+			<Icon name="box" class="h-4 w-4 text-on-surface-variant" />
+		{/if}
+	</span>
+{/snippet}
 
 {#snippet errorAccion()}
 	{#if cajero.errorIniciar}
@@ -221,9 +239,9 @@
 			{/if}
 		{:else}
 			<FormField
-				label="Código del ejemplar"
+				label="Nombre o código del juego"
 				htmlFor="cajero-busqueda"
-				hint="Escríbelo a mano o escanéalo con el botón de abajo."
+				hint="Escribe parte del nombre para ver sus copias, o el código impreso bajo el QR."
 				error={cajero.errorBusqueda}
 			>
 				<div class="flex gap-2">
@@ -237,20 +255,21 @@
 						onkeydown={(e) => {
 							if (e.key === 'Enter') cajero.buscar();
 						}}
-						placeholder="p. ej. CAT-001"
+						placeholder="p. ej. Catan o CAT-001"
 						enterkeyhint="search"
 						autocomplete="off"
 						spellcheck="false"
 						aria-invalid={cajero.errorBusqueda !== null}
 						aria-describedby={cajero.errorBusqueda ? 'cajero-busqueda-error' : undefined}
-						class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 font-mono text-body-md text-on-surface uppercase transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
+						aria-controls="cajero-coincidencias"
+						class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
 					/>
 
 					<button
 						type="button"
 						onclick={() => cajero.buscar()}
 						disabled={cajero.buscandoFicha}
-						aria-label="Buscar juego por código"
+						aria-label="Buscar juego"
 						class="flex w-12 shrink-0 cursor-pointer items-center justify-center self-stretch rounded-base border border-primary/50 bg-primary/10 text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
 					>
 						<Icon
@@ -261,6 +280,64 @@
 					</button>
 				</div>
 			</FormField>
+
+			<div id="cajero-coincidencias" aria-live="polite">
+				{#if cajero.coincidencias.length > 0}
+					<ul class="mt-3 flex flex-col gap-2" aria-label="Juegos que coinciden">
+						{#each cajero.coincidencias as { juego, ejemplares } (juego.idJuego)}
+							<li class="rounded-base surface-level-2 border border-glass-border p-2">
+								{#if ejemplares.length === 1}
+									{@const copia = ejemplares[0]}
+									<button
+										type="button"
+										onclick={() => cajero.elegir(copia.idEjemplar)}
+										class="flex w-full cursor-pointer items-center gap-3 rounded-base p-1 text-left transition hover:bg-white/5"
+									>
+										{@render miniatura(juego)}
+										<span class="flex min-w-0 flex-1 flex-col">
+											<span class="truncate font-semibold text-on-surface">{juego.nombreJuego}</span
+											>
+											<span class="font-mono text-xs text-on-surface-variant"
+												>{copia.idEjemplar}</span
+											>
+										</span>
+										<StatusBadge tone={tonoEstadoEjemplar[copia.estadoEjemplar]}>
+											{copia.estadoEjemplar}
+										</StatusBadge>
+									</button>
+								{:else}
+									<div class="flex items-center gap-3 p-1">
+										{@render miniatura(juego)}
+										<span class="flex min-w-0 flex-col">
+											<span class="truncate font-semibold text-on-surface">{juego.nombreJuego}</span
+											>
+											<span class="text-label-md text-on-surface-variant">
+												{ejemplares.length} copias · elige cuál
+											</span>
+										</span>
+									</div>
+									<div class="mt-1 flex flex-col gap-1">
+										{#each ejemplares as copia (copia.idEjemplar)}
+											<button
+												type="button"
+												onclick={() => cajero.elegir(copia.idEjemplar)}
+												class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-base border border-glass-border px-3 py-2 text-left transition hover:bg-white/5"
+											>
+												<span class="font-mono text-body-md text-on-surface"
+													>{copia.idEjemplar}</span
+												>
+												<StatusBadge tone={tonoEstadoEjemplar[copia.estadoEjemplar]}>
+													{copia.estadoEjemplar}
+												</StatusBadge>
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
 
 			<button
 				type="button"
