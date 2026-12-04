@@ -74,19 +74,7 @@
 	let ejemplarEditando = $state<{ juego: Juego; ejemplar: Ejemplar } | null>(null);
 	let eliminandoJuego = $state<Juego | null>(null);
 	let eliminandoEjemplar = $state<{ juego: Juego; ejemplar: Ejemplar } | null>(null);
-	let revisando = $state<{ juego: Juego; pendientes: Ejemplar[] } | null>(null);
-
-	function paraRevisarDe(idJuego: number): Ejemplar[] {
-		return inventario.ejemplaresDeJuego(idJuego).filter((e) => e.estadoEjemplar === 'Para revisar');
-	}
-
-	const totalParaRevisar = $derived(
-		inventario.ejemplares.filter((e) => e.estadoEjemplar === 'Para revisar').length
-	);
-
-	function revisar(juego: Juego) {
-		revisando = { juego, pendientes: paraRevisarDe(juego.idJuego) };
-	}
+	let revisando = $state<Juego | null>(null);
 
 	function normalizar(texto: string): string {
 		return texto
@@ -128,7 +116,7 @@
 
 			if (soloExternos && resumen(j.idJuego).externos === 0) return false;
 
-			if (soloParaRevisar && paraRevisarDe(j.idJuego).length === 0) return false;
+			if (soloParaRevisar && inventario.paraRevisarDe(j.idJuego).length === 0) return false;
 
 			return true;
 		})
@@ -269,12 +257,12 @@
 			}}
 			class="inline-flex cursor-pointer items-center gap-1.5 rounded-base border px-2.5 py-2 font-mono text-xs tracking-wider uppercase transition {soloParaRevisar
 				? 'border-tertiary/60 bg-tertiary/20 text-tertiary'
-				: totalParaRevisar > 0
+				: inventario.totalParaRevisar > 0
 					? 'border-tertiary/40 bg-tertiary/10 text-tertiary hover:bg-tertiary/20'
 					: 'border-glass-border bg-surface-container-lowest text-on-surface-variant hover:text-on-surface'}"
 		>
 			<Icon name="circle-alert" class="h-3.5 w-3.5" strokeWidth={2} />
-			Para revisar ({totalParaRevisar})
+			Para revisar ({inventario.totalParaRevisar})
 		</button>
 	</div>
 
@@ -308,7 +296,7 @@
 {#snippet botonRevisar(fila: Juego, pendientes: number, claseExtra = '')}
 	<button
 		type="button"
-		onclick={() => revisar(fila)}
+		onclick={() => (revisando = fila)}
 		aria-label={`Revisar ${fila.nombreJuego}`}
 		class="inline-flex cursor-pointer items-center gap-1.5 rounded-base border border-tertiary/50 bg-tertiary/10 px-2.5 py-1.5 font-mono text-xs tracking-wider text-tertiary uppercase transition hover:bg-tertiary/20 {claseExtra}"
 	>
@@ -356,8 +344,8 @@
 			</p>
 		{/if}
 
-		{#if paraRevisarDe(fila.idJuego).length > 0}
-			{@render botonRevisar(fila, paraRevisarDe(fila.idJuego).length, 'justify-center')}
+		{#if inventario.paraRevisarDe(fila.idJuego).length > 0}
+			{@render botonRevisar(fila, inventario.paraRevisarDe(fila.idJuego).length, 'justify-center')}
 		{/if}
 
 		<div class="grid grid-cols-3 gap-2">
@@ -430,8 +418,8 @@
 		{/if}
 	{:else}
 		<span class="flex items-center justify-end gap-2">
-			{#if paraRevisarDe(fila.idJuego).length > 0}
-				{@render botonRevisar(fila, paraRevisarDe(fila.idJuego).length)}
+			{#if inventario.paraRevisarDe(fila.idJuego).length > 0}
+				{@render botonRevisar(fila, inventario.paraRevisarDe(fila.idJuego).length)}
 			{/if}
 			<button
 				type="button"
@@ -562,11 +550,7 @@
 {/if}
 
 {#if revisando}
-	<RevisionEjemplarModal
-		juego={revisando.juego}
-		pendientes={revisando.pendientes}
-		onclose={() => (revisando = null)}
-	/>
+	<RevisionEjemplarModal juego={revisando} onclose={() => (revisando = null)} />
 {/if}
 
 {#if eliminandoEjemplar}

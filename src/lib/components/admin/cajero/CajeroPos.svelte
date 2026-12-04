@@ -10,10 +10,8 @@
 	import { formatearRut } from '$lib/data/junta.svelte';
 	import { tonoEstadoEjemplar } from '$lib/data/estados';
 	import type { Ejemplar, Juego } from '$lib/schemas';
-	import { Cajero, revisarConInventario } from '$lib/stores/cajero.svelte';
-	import { adminSession } from '$lib/stores/adminSession.svelte';
+	import { Cajero } from '$lib/stores/cajero.svelte';
 	import { escaner } from '$lib/stores/escaner.svelte';
-	import { simulacion } from '$lib/stores/simulacion.svelte';
 
 	const documentos: { value: Documento; label: string }[] = [
 		{ value: 'Carnet', label: 'Carnet' },
@@ -22,16 +20,10 @@
 		{ value: 'Otro', label: 'Otro' }
 	];
 
-	// Revisar pide `inventario:editar`; sin él (Junior) la revisión se simula (maqueta UX).
-	const revisionReal = adminSession.puede('inventario:editar');
 	let { inventario }: { inventario: { juegos: Juego[]; ejemplares: Ejemplar[] } | null } = $props();
 
 	// svelte-ignore state_referenced_locally
-	const cajero = new Cajero({
-		revisar: revisionReal ? revisarConInventario : simulacion.revisarEjemplar,
-		revisionSimulada: !revisionReal,
-		inventario
-	});
+	const cajero = new Cajero({ inventario });
 
 	// Código escaneado con el botón global «Escanear» (barra inferior o Inicio).
 	$effect(() => {

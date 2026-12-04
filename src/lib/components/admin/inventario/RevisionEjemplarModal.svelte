@@ -2,39 +2,26 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import Modal from '$lib/components/admin/primitives/Modal.svelte';
 	import FormField from '$lib/components/admin/primitives/FormField.svelte';
-	import { notificaciones } from '$lib/stores/notificaciones.svelte';
 	import { RevisionPendiente, usarInventario } from '$lib/stores/inventario.svelte';
-	import type { Ejemplar, Juego } from '$lib/schemas';
+	import type { Juego } from '$lib/schemas';
 
 	interface Props {
 		juego: Juego;
-		pendientes: Ejemplar[];
 		onclose: () => void;
 	}
 
-	let { juego, pendientes, onclose }: Props = $props();
+	let { juego, onclose }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
-	const revision = new RevisionPendiente(usarInventario(), pendientes);
-	const total = $derived(revision.revisadas + revision.pendientes.length);
+	const revision = new RevisionPendiente(usarInventario(), juego);
 
 	const claseBotonPrincipal =
 		'inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40';
 	const claseBotonSecundario =
 		'inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-glass-border px-6 py-3 font-semibold text-on-surface transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40';
 
-	// Al revisar la última copia, se avisa y se cierra.
 	$effect(() => {
-		if (revision.actual === null && revision.revisadas > 0) {
-			notificaciones.mostrar(
-				'success',
-				'Revisión registrada',
-				revision.revisadas === 1
-					? `${juego.nombreJuego} quedó disponible.`
-					: `Las ${revision.revisadas} copias de ${juego.nombreJuego} quedaron disponibles.`
-			);
-			onclose();
-		}
+		if (revision.terminada) onclose();
 	});
 </script>
 
@@ -45,9 +32,9 @@
 			{#if revision.actual}
 				· <span class="font-mono">{revision.actual.idEjemplar}</span>
 			{/if}
-			{#if total > 1}
+			{#if revision.total > 1}
 				<span class="block font-mono text-xs">
-					Copia {revision.revisadas + 1} de {total}
+					Copia {revision.revisadas + 1} de {revision.total}
 				</span>
 			{/if}
 		</p>

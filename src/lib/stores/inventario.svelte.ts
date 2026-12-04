@@ -3,6 +3,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import * as apiInventario from '$lib/api/inventario';
 import type { Resultado } from '$lib/api/cliente';
 import { comentarioConFaltantes } from '$lib/data/estados';
+import { notificaciones } from '$lib/stores/notificaciones.svelte';
 import type {
 	AltaEjemplarDto,
 	CreateJuegoDto,
@@ -55,6 +56,15 @@ export class Inventario {
 	disponibleDe(idJuego: number): boolean {
 		return this.ejemplaresDeJuego(idJuego).some((e) => e.estadoEjemplar === 'En bodega');
 	}
+
+	/** Copias que volvieron de un préstamo y falta revisar (wiki § 1.4). */
+	paraRevisarDe(idJuego: number): Ejemplar[] {
+		return this.ejemplaresDeJuego(idJuego).filter((e) => e.estadoEjemplar === 'Para revisar');
+	}
+
+	totalParaRevisar = $derived(
+		this.ejemplares.filter((e) => e.estadoEjemplar === 'Para revisar').length
+	);
 
 	async crearJuego(datos: CreateJuegoDto): Promise<Resultado<Juego>> {
 		const r = await this.#api.crearJuego(datos);
@@ -130,6 +140,9 @@ export class RevisionPendiente {
 	pendientes = $state<Ejemplar[]>([]);
 	actual = $derived<Ejemplar | null>(this.pendientes[0] ?? null);
 	revisadas = $state(0);
+	total = $derived(this.revisadas + this.pendientes.length);
+	/** Se revisó la última copia: la pantalla ya avisó y puede cerrarse. */
+	terminada = $state(false);
 
 	indicandoFaltantes = $state(false);
 	faltantes = $state('');
@@ -138,10 +151,12 @@ export class RevisionPendiente {
 	enviando = $state(false);
 
 	#inventario: Inventario;
+	#juego: Juego;
 
-	constructor(inventario: Inventario, pendientes: Ejemplar[]) {
+	constructor(inventario: Inventario, juego: Juego) {
 		this.#inventario = inventario;
-		this.pendientes = pendientes;
+		this.#juego = juego;
+		this.pendientes = inventario.paraRevisarDe(juego.idJuego);
 	}
 
 	indicarFaltantes() {
@@ -191,6 +206,20 @@ export class RevisionPendiente {
 		this.revisadas += 1;
 		this.indicandoFaltantes = false;
 		this.faltantes = '';
+
+		if (this.pendientes.length === 0) this.#terminar();
+	}
+
+	#terminar() {
+		const nombre = this.#juego.nombreJuego;
+		notificaciones.mostrar(
+			'success',
+			'Revisión registrada',
+			this.revisadas === 1
+				? `${nombre} quedó disponible.`
+				: `Las ${this.revisadas} copias de ${nombre} quedaron disponibles.`
+		);
+		this.terminada = true;
 	}
 }
 

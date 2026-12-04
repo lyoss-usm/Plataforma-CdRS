@@ -17,6 +17,7 @@ import type {
 	Sansano,
 	Suspension
 } from '$lib/schemas';
+import { adminSession } from '$lib/stores/adminSession.svelte';
 import { notificaciones } from '$lib/stores/notificaciones.svelte';
 import { simulacion } from '$lib/stores/simulacion.svelte';
 
@@ -50,9 +51,13 @@ export interface Coincidencia {
 
 export interface OpcionesCajero {
 	api?: ApiPrestamos;
-	revisar?: Revisar;
-	/** La revisión no llega a la DB (cargo sin `inventario:editar`): se avisa solo en dev. */
+	/**
+	 * La revisión no llega a la DB: por defecto, si el cargo no tiene `inventario:editar` (Junior).
+	 * Se avisa solo en dev.
+	 */
 	revisionSimulada?: boolean;
+	/** Por defecto, la real (`revisarConInventario`) o la simulada según `revisionSimulada`. */
+	revisar?: Revisar;
 	/**
 	 * Juegos y ejemplares para buscar por nombre en memoria (maqueta UX, sin endpoint). `null` si no
 	 * se pudo cargar: se busca solo por código.
@@ -139,8 +144,8 @@ export class Cajero {
 	/** `api` y `revisar` son reemplazables por dobles en las pruebas. */
 	constructor({
 		api = apiPrestamos,
-		revisar = revisarConInventario,
-		revisionSimulada = false,
+		revisionSimulada = !adminSession.puede('inventario:editar'),
+		revisar = revisionSimulada ? simulacion.revisarEjemplar : revisarConInventario,
 		inventario = { juegos: [], ejemplares: [] }
 	}: OpcionesCajero = {}) {
 		this.porNombre = inventario !== null;
