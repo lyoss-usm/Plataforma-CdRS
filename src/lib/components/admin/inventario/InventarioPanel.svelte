@@ -9,6 +9,8 @@
 	import FichaInventarioModal from './FichaInventarioModal.svelte';
 	import EjemplarFormModal from './EjemplarFormModal.svelte';
 	import EliminarInventarioModal from './EliminarInventarioModal.svelte';
+	import RevisionEjemplarModal from './RevisionEjemplarModal.svelte';
+	import { tonoEstadoEjemplar } from '$lib/data/estados';
 	import { imprimirQrs } from '$lib/qr/imprimirQr';
 	import { adminSession } from '$lib/stores/adminSession.svelte';
 	import { Inventario, proveerInventario, type Resultado } from '$lib/stores/inventario.svelte';
@@ -31,7 +33,7 @@
 		{ id: 'juego', label: 'Juego' },
 		{ id: 'tipo', label: 'Tipo' },
 		{ id: 'disponibilidad', label: 'Disponibilidad' },
-		{ id: 'ejemplares', label: 'Ejemplares' },
+		{ id: 'ejemplares', label: 'Copias' },
 		{ id: 'acciones', label: 'Acciones', align: 'right' }
 	];
 
@@ -62,6 +64,7 @@
 	let filtroTipo = $state('Todos');
 	let filtroDisp = $state('Todos');
 	let soloExternos = $state(false);
+	let soloParaRevisar = $state(false);
 	let pagina = $state(1);
 
 	let creandoJuego = $state(false);
@@ -71,6 +74,19 @@
 	let ejemplarEditando = $state<{ juego: Juego; ejemplar: Ejemplar } | null>(null);
 	let eliminandoJuego = $state<Juego | null>(null);
 	let eliminandoEjemplar = $state<{ juego: Juego; ejemplar: Ejemplar } | null>(null);
+	let revisando = $state<{ juego: Juego; pendientes: Ejemplar[] } | null>(null);
+
+	function paraRevisarDe(idJuego: number): Ejemplar[] {
+		return inventario.ejemplaresDeJuego(idJuego).filter((e) => e.estadoEjemplar === 'Para revisar');
+	}
+
+	const totalParaRevisar = $derived(
+		inventario.ejemplares.filter((e) => e.estadoEjemplar === 'Para revisar').length
+	);
+
+	function revisar(juego: Juego) {
+		revisando = { juego, pendientes: paraRevisarDe(juego.idJuego) };
+	}
 
 	function normalizar(texto: string): string {
 		return texto
@@ -92,10 +108,14 @@
 	const filtrados = $derived(
 		inventario.juegos.filter((j) => {
 			const termino = normalizar(buscar.trim());
+			// También por código de copia (el impreso bajo el QR), no solo por el ID del juego.
 			const coincideTexto =
 				termino === '' ||
 				normalizar(j.nombreJuego).includes(termino) ||
-				normalizar(String(j.idJuego)).includes(termino);
+				normalizar(String(j.idJuego)).includes(termino) ||
+				inventario
+					.ejemplaresDeJuego(j.idJuego)
+					.some((e) => normalizar(e.idEjemplar).includes(termino));
 
 			if (!coincideTexto) return false;
 
@@ -107,6 +127,8 @@
 			if (filtroDisp === 'No disponible' && disponible) return false;
 
 			if (soloExternos && resumen(j.idJuego).externos === 0) return false;
+
+			if (soloParaRevisar && paraRevisarDe(j.idJuego).length === 0) return false;
 
 			return true;
 		})
@@ -185,14 +207,14 @@
 				class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
 				strokeWidth={1.8}
 			/>
-			<label class="sr-only" for="inventario-buscar">Buscar juego por nombre o ID</label>
+			<label class="sr-only" for="inventario-buscar">Buscar por nombre o código</label>
 			<input
 				id="inventario-buscar"
 				type="search"
 				bind:value={buscar}
 				oninput={() => (pagina = 1)}
-				placeholder="Buscar por nombre o ID…"
-				class={`${claseInput} w-56 pl-9`}
+				placeholder="Nombre o código de copia…"
+				class={`${claseInput} w-64 pl-9`}
 			/>
 		</div>
 
@@ -237,6 +259,23 @@
 			<Icon name="box" class="h-3.5 w-3.5" strokeWidth={2} />
 			Externos
 		</button>
+
+		<button
+			type="button"
+			aria-pressed={soloParaRevisar}
+			onclick={() => {
+				soloParaRevisar = !soloParaRevisar;
+				pagina = 1;
+			}}
+			class="inline-flex cursor-pointer items-center gap-1.5 rounded-base border px-2.5 py-2 font-mono text-xs tracking-wider uppercase transition {soloParaRevisar
+				? 'border-tertiary/60 bg-tertiary/20 text-tertiary'
+				: totalParaRevisar > 0
+					? 'border-tertiary/40 bg-tertiary/10 text-tertiary hover:bg-tertiary/20'
+					: 'border-glass-border bg-surface-container-lowest text-on-surface-variant hover:text-on-surface'}"
+		>
+			<Icon name="circle-alert" class="h-3.5 w-3.5" strokeWidth={2} />
+			Para revisar ({totalParaRevisar})
+		</button>
 	</div>
 
 	<div class="flex flex-wrap items-center gap-3">
@@ -266,6 +305,28 @@
 	</div>
 {/snippet}
 
+{#snippet botonRevisar(fila: Juego, pendientes: number, claseExtra = '')}
+	<button
+		type="button"
+		onclick={() => revisar(fila)}
+		aria-label={`Revisar ${fila.nombreJuego}`}
+		class="inline-flex cursor-pointer items-center gap-1.5 rounded-base border border-tertiary/50 bg-tertiary/10 px-2.5 py-1.5 font-mono text-xs tracking-wider text-tertiary uppercase transition hover:bg-tertiary/20 {claseExtra}"
+	>
+		<Icon name="check" class="h-3.5 w-3.5" strokeWidth={2} />
+		Revisar{pendientes > 1 ? ` (${pendientes})` : ''}
+	</button>
+{/snippet}
+
+<!-- Juego de una sola copia: se muestra la copia (código y estado) en vez de conteos. -->
+{#snippet copiaUnica(fila: Juego)}
+	{@const copia = inventario.ejemplaresDeJuego(fila.idJuego)[0]}
+	<span class="flex flex-wrap items-center gap-1.5">
+		<span class="font-mono text-sm text-on-surface-variant">{copia.idEjemplar}</span>
+		<StatusBadge tone={tonoEstadoEjemplar[copia.estadoEjemplar]}>{copia.estadoEjemplar}</StatusBadge
+		>
+	</span>
+{/snippet}
+
 {#snippet tarjetaMovil(fila: Juego)}
 	{@const r = resumen(fila.idJuego)}
 	{@const disponible = inventario.disponibleDe(fila.idJuego)}
@@ -287,9 +348,17 @@
 			</span>
 		</div>
 
-		<p class="font-mono text-xs text-on-surface-variant/80">
-			{r.total} ejemplar{r.total === 1 ? '' : 'es'} · {r.bodega} en bodega
-		</p>
+		{#if r.total === 1}
+			{@render copiaUnica(fila)}
+		{:else}
+			<p class="font-mono text-xs text-on-surface-variant/80">
+				{r.total} copias · {r.bodega} en bodega
+			</p>
+		{/if}
+
+		{#if paraRevisarDe(fila.idJuego).length > 0}
+			{@render botonRevisar(fila, paraRevisarDe(fila.idJuego).length, 'justify-center')}
+		{/if}
 
 		<div class="grid grid-cols-3 gap-2">
 			<button
@@ -352,11 +421,18 @@
 			{/if}
 		</span>
 	{:else if columna.id === 'ejemplares'}
-		<span class="font-mono text-sm text-on-surface-variant">
-			{r.total} total · {r.bodega} bodega
-		</span>
+		{#if r.total === 1}
+			{@render copiaUnica(fila)}
+		{:else}
+			<span class="font-mono text-sm text-on-surface-variant">
+				{r.total} copias · {r.bodega} en bodega
+			</span>
+		{/if}
 	{:else}
 		<span class="flex items-center justify-end gap-2">
+			{#if paraRevisarDe(fila.idJuego).length > 0}
+				{@render botonRevisar(fila, paraRevisarDe(fila.idJuego).length)}
+			{/if}
 			<button
 				type="button"
 				onclick={() => (fichaJuego = fila)}
@@ -482,6 +558,14 @@
 		mensaje={`«${eliminandoJuego.nombreJuego}» (#${eliminandoJuego.idJuego}) desaparecerá del catálogo. Solo procede sin ejemplares ni expansiones asociadas.`}
 		onclose={() => (eliminandoJuego = null)}
 		onConfirmar={confirmarEliminarJuego}
+	/>
+{/if}
+
+{#if revisando}
+	<RevisionEjemplarModal
+		juego={revisando.juego}
+		pendientes={revisando.pendientes}
+		onclose={() => (revisando = null)}
 	/>
 {/if}
 

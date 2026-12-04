@@ -121,6 +121,78 @@ export class Inventario {
 	}
 }
 
+/**
+ * Revisión de las copias «Para revisar» de un juego desde Inventario (wiki § 1.4): una a una,
+ * «¿Está completo?» → vuelve a bodega Completo, o Incompleto con lo que falta.
+ */
+export class RevisionPendiente {
+	pendientes = $state<Ejemplar[]>([]);
+	actual = $derived<Ejemplar | null>(this.pendientes[0] ?? null);
+	revisadas = $state(0);
+
+	indicandoFaltantes = $state(false);
+	faltantes = $state('');
+	errorFaltantes = $state<string | null>(null);
+	error = $state<string | null>(null);
+	enviando = $state(false);
+
+	#inventario: Inventario;
+
+	constructor(inventario: Inventario, pendientes: Ejemplar[]) {
+		this.#inventario = inventario;
+		this.pendientes = pendientes;
+	}
+
+	indicarFaltantes() {
+		this.indicandoFaltantes = true;
+		this.errorFaltantes = null;
+	}
+
+	volver() {
+		this.indicandoFaltantes = false;
+		this.errorFaltantes = null;
+	}
+
+	marcarCompleto() {
+		return this.#guardar({ estadoEjemplar: 'En bodega', estadoCompletitud: 'Completo' });
+	}
+
+	guardarFaltantes() {
+		const comentarios = this.faltantes.trim();
+
+		if (!comentarios) {
+			this.errorFaltantes = 'Escribe qué falta, p. ej. «faltan 2 dados y una carta».';
+			return Promise.resolve();
+		}
+
+		return this.#guardar({
+			estadoEjemplar: 'En bodega',
+			estadoCompletitud: 'Incompleto',
+			comentarios
+		});
+	}
+
+	async #guardar(cambios: EdicionEjemplarDto) {
+		const actual = this.actual;
+		if (!actual) return;
+
+		this.enviando = true;
+		this.error = null;
+		const r = await this.#inventario.actualizarEjemplar(actual.idEjemplar, cambios);
+		this.enviando = false;
+
+		if (!r.ok) {
+			this.error = r.error;
+			return;
+		}
+
+		this.pendientes = this.pendientes.slice(1);
+		this.revisadas += 1;
+		this.indicandoFaltantes = false;
+		this.faltantes = '';
+	}
+}
+
 const CLAVE = Symbol('inventario');
 
 export function proveerInventario(inventario: Inventario): Inventario {
