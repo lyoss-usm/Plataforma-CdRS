@@ -232,6 +232,30 @@
 					</p>
 				</div>
 
+				{#if cajero.otrasCopias.length > 0}
+					<div class="mt-3">
+						<p class="text-body-sm text-on-surface-variant">
+							{cajero.otrasCopias.length === 1
+								? 'Hay otra copia disponible de este juego:'
+								: 'Hay otras copias disponibles de este juego:'}
+						</p>
+						<div class="mt-1.5 flex flex-col gap-1">
+							{#each cajero.otrasCopias as copia (copia.idEjemplar)}
+								<button
+									type="button"
+									onclick={() => cajero.elegir(copia.idEjemplar)}
+									class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-base border border-primary/40 px-3 py-2 text-left text-primary transition hover:bg-primary/10"
+								>
+									<span>Prestar <span class="font-mono">{copia.idEjemplar}</span></span>
+									<StatusBadge tone={tonoEstadoEjemplar[copia.estadoEjemplar]}>
+										{copia.estadoEjemplar}
+									</StatusBadge>
+								</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
+
 				{#if cajero.revisable}
 					{@render errorAccion()}
 					{@render preguntaCompletitud(false)}
@@ -623,8 +647,10 @@
 	<AltaSansanoModal
 		rutInicial={cajero.rutEntrada}
 		error={cajero.errorAlta}
+		errorCampos={cajero.errorAltaCampos}
 		enviando={cajero.creandoSansano}
 		oncerrar={() => cajero.cerrarAlta()}
 		oncrear={(datos) => cajero.crearSansano(datos)}
+		onusarexistente={(datos) => cajero.usarRegistroExistente(datos)}
 	/>
 {/if}

@@ -94,6 +94,8 @@ export class Cajero {
 	noExiste = $state(false);
 	altaAbierta = $state(false);
 	errorAlta = $state<string | null>(null);
+	/** Rechazo del servidor por campo del alta (p. ej. `rut` si ya está registrado). */
+	errorAltaCampos = $state<Record<string, string>>({});
 	creandoSansano = $state(false);
 
 	errorIniciar = $state<string | null>(null);
@@ -136,6 +138,17 @@ export class Cajero {
 		this.#revisionSimulada = revisionSimulada;
 		this.#inventario = inventario;
 	}
+
+	/** Otras copias disponibles del juego cargado, para ofrecerlas cuando este no se puede prestar. */
+	otrasCopias = $derived.by((): Ejemplar[] => {
+		const actual = this.ficha?.ejemplar;
+		if (!actual) return [];
+
+		return this.#inventario.ejemplares
+			.filter((e) => e.idJuego === actual.idJuego && e.idEjemplar !== actual.idEjemplar)
+			.map((e) => simulacion.aplicar(e))
+			.filter((e) => e.estadoEjemplar === 'En bodega');
+	});
 
 	/** Juegos cuyo nombre contiene lo escrito (desde 2 letras), mientras no hay juego cargado. */
 	coincidencias = $derived.by((): Coincidencia[] => {
@@ -265,6 +278,7 @@ export class Cajero {
 	async crearSansano(datos: DatosAltaSansano) {
 		this.creandoSansano = true;
 		this.errorAlta = null;
+		this.errorAltaCampos = {};
 		const respuesta = await this.#api.crearSansano({
 			rutSansano: datos.rut,
 			digitoVerificador: datos.digitoVerificador,
@@ -277,6 +291,7 @@ export class Cajero {
 
 		if (!respuesta.ok) {
 			this.errorAlta = respuesta.error;
+			this.errorAltaCampos = respuesta.campos ?? {};
 			return;
 		}
 
@@ -291,6 +306,14 @@ export class Cajero {
 	cerrarAlta() {
 		this.altaAbierta = false;
 		this.errorAlta = null;
+		this.errorAltaCampos = {};
+	}
+
+	/** El RUT del alta ya estaba registrado: se cierra el alta y se identifica con ese registro. */
+	usarRegistroExistente(datos: Pick<DatosAltaSansano, 'rut' | 'digitoVerificador'>) {
+		this.cerrarAlta();
+		this.rutEntrada = formatearRut(datos.rut, datos.digitoVerificador);
+		void this.#cargarSolicitante(datos.rut);
 	}
 
 	elegirDocumento(documento: Documento) {
