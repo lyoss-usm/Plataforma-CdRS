@@ -53,8 +53,11 @@ export interface OpcionesCajero {
 	revisar?: Revisar;
 	/** La revisión no llega a la DB (cargo sin `inventario:editar`): se avisa solo en dev. */
 	revisionSimulada?: boolean;
-	/** Juegos y ejemplares para buscar por nombre en memoria (maqueta UX, sin endpoint). */
-	inventario?: { juegos: Juego[]; ejemplares: Ejemplar[] };
+	/**
+	 * Juegos y ejemplares para buscar por nombre en memoria (maqueta UX, sin endpoint). `null` si no
+	 * se pudo cargar: se busca solo por código.
+	 */
+	inventario?: { juegos: Juego[]; ejemplares: Ejemplar[] } | null;
 }
 
 const MAX_COINCIDENCIAS = 8;
@@ -121,6 +124,9 @@ export class Cajero {
 		)
 	);
 
+	/** Hay inventario cargado para buscar por nombre; si no, solo por código. */
+	readonly porNombre: boolean;
+
 	#api: ApiPrestamos;
 	#revisar: Revisar;
 	#revisionSimulada: boolean;
@@ -137,10 +143,11 @@ export class Cajero {
 		revisionSimulada = false,
 		inventario = { juegos: [], ejemplares: [] }
 	}: OpcionesCajero = {}) {
+		this.porNombre = inventario !== null;
 		this.#api = api;
 		this.#revisar = revisar;
 		this.#revisionSimulada = revisionSimulada;
-		this.#inventario = inventario;
+		this.#inventario = inventario ?? { juegos: [], ejemplares: [] };
 	}
 
 	/** Otras copias disponibles del juego cargado, para ofrecerlas cuando este no se puede prestar. */
@@ -221,6 +228,8 @@ export class Cajero {
 			void this.#usarFicha(exacto.idEjemplar);
 		} else if (copias.length === 1) {
 			void this.#usarFicha(copias[0].idEjemplar);
+		} else if (copias.length === 0 && !/\d/.test(texto) && !this.porNombre) {
+			this.errorBusqueda = `Ahora no se puede buscar por nombre. Escanea el juego o escribe el código impreso bajo el QR.`;
 		} else if (copias.length === 0 && !/\d/.test(texto)) {
 			this.errorBusqueda = `No hay juegos con «${texto}» en el nombre. Revisa cómo se escribe o usa el código impreso bajo el QR.`;
 		} else if (copias.length === 0) {

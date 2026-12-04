@@ -24,7 +24,7 @@
 
 	// Revisar pide `inventario:editar`; sin él (Junior) la revisión se simula (maqueta UX).
 	const revisionReal = adminSession.puede('inventario:editar');
-	let { inventario }: { inventario: { juegos: Juego[]; ejemplares: Ejemplar[] } } = $props();
+	let { inventario }: { inventario: { juegos: Juego[]; ejemplares: Ejemplar[] } | null } = $props();
 
 	// svelte-ignore state_referenced_locally
 	const cajero = new Cajero({
@@ -263,9 +263,11 @@
 			{/if}
 		{:else}
 			<FormField
-				label="Nombre o código del juego"
+				label={cajero.porNombre ? 'Nombre o código del juego' : 'Código del juego'}
 				htmlFor="cajero-busqueda"
-				hint="Escribe parte del nombre para ver sus copias, o el código impreso bajo el QR."
+				hint={cajero.porNombre
+					? 'Escribe parte del nombre para ver sus copias, o el código impreso bajo el QR.'
+					: 'Ahora no se puede buscar por nombre: usa el código impreso bajo el QR.'}
 				error={cajero.errorBusqueda}
 			>
 				<div class="flex gap-2">
@@ -279,7 +281,7 @@
 						onkeydown={(e) => {
 							if (e.key === 'Enter') cajero.buscar();
 						}}
-						placeholder="p. ej. Catan o CAT-001"
+						placeholder={cajero.porNombre ? 'p. ej. Catan o CAT-001' : 'p. ej. CAT-001'}
 						enterkeyhint="search"
 						autocomplete="off"
 						spellcheck="false"
