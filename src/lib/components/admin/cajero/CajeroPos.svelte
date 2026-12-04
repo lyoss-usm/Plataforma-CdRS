@@ -8,8 +8,10 @@
 	import IdentificadorInput from '$lib/components/forms/IdentificadorInput.svelte';
 	import { LARGO_RUT, type Documento, type EstadoEjemplar } from '$lib/schemas';
 	import { formatearRut } from '$lib/data/junta.svelte';
-	import { Cajero } from '$lib/stores/cajero.svelte';
+	import { Cajero, revisarConInventario } from '$lib/stores/cajero.svelte';
+	import { adminSession } from '$lib/stores/adminSession.svelte';
 	import { escaner } from '$lib/stores/escaner.svelte';
+	import { simulacion } from '$lib/stores/simulacion.svelte';
 
 	const documentos: { value: Documento; label: string }[] = [
 		{ value: 'Carnet', label: 'Carnet' },
@@ -18,7 +20,13 @@
 		{ value: 'Otro', label: 'Otro' }
 	];
 
-	const cajero = new Cajero();
+	// Revisar pide `inventario:editar`; sin él (Junior) la revisión se simula (maqueta UX).
+	const revisionReal = adminSession.puede('inventario:editar');
+	const cajero = new Cajero(
+		undefined,
+		revisionReal ? revisarConInventario : simulacion.revisarEjemplar,
+		!revisionReal
+	);
 
 	// Código escaneado con el botón global «Escanear» (barra inferior o Inicio).
 	$effect(() => {
@@ -30,7 +38,7 @@
 	// Por qué no se puede hacer nada con el juego (modo `bloqueado`), dicho para el mesón.
 	const motivoBloqueo: Partial<Record<EstadoEjemplar, string>> = {
 		'Para revisar':
-			'Este juego volvió de un préstamo y falta revisarlo. Hasta que alguien confirme que está completo no se puede prestar.',
+			'Este juego volvió de un préstamo y falta revisarlo antes de prestarlo. Cuenta sus piezas.',
 		Perdido:
 			'Este juego está marcado como perdido. Si apareció, avisa a un Senior para que lo actualice en Inventario.',
 		'Con su dueño':
@@ -43,6 +51,99 @@
 		return new Date(iso).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });
 	}
 </script>
+
+{#snippet errorAccion()}
+	{#if cajero.errorIniciar}
+		<p
+			class="text-body-sm mt-3 rounded-base border border-error/40 bg-error/15 p-2.5 text-error"
+			role="alert"
+		>
+			{cajero.errorIniciar}
+		</p>
+	{/if}
+{/snippet}
+
+<!-- «¿Está completo?» (wiki § 1.4): al recibir una devolución o al revisar uno «Para revisar». -->
+{#snippet preguntaCompletitud(conRevisarDespues: boolean)}
+	<fieldset class="mt-4 flex flex-col gap-2" disabled={cajero.enviando}>
+		{#if cajero.revision === 'faltantes'}
+			<FormField
+				label="¿Qué falta?"
+				htmlFor="cajero-faltantes"
+				hint="Queda anotado en el juego para la próxima revisión."
+				error={cajero.errorFaltantes}
+			>
+				<textarea
+					id="cajero-faltantes"
+					bind:value={cajero.faltantes}
+					oninput={() => (cajero.errorFaltantes = null)}
+					rows="2"
+					placeholder="p. ej. faltan 2 dados y una carta"
+					aria-invalid={cajero.errorFaltantes !== null}
+					aria-describedby={cajero.errorFaltantes ? 'cajero-faltantes-error' : undefined}
+					class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
+				></textarea>
+			</FormField>
+
+			<button
+				type="button"
+				onclick={() => cajero.guardarFaltantes()}
+				class="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
+			>
+				<Icon
+					name={cajero.enviando ? 'loader-circle' : 'check'}
+					class="h-4 w-4 {cajero.enviando ? 'animate-spin' : ''}"
+					strokeWidth={2}
+				/>
+				Guardar con piezas faltantes
+			</button>
+			<button
+				type="button"
+				onclick={() => cajero.preguntarCompletitud()}
+				class="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base px-6 py-2 text-body-md text-on-surface-variant transition hover:text-on-surface"
+			>
+				Volver
+			</button>
+		{:else}
+			<legend class="mb-1 font-display text-body-lg font-semibold text-on-surface">
+				¿Está completo?
+			</legend>
+			<p class="text-body-sm -mt-1 mb-1 text-on-surface-variant">
+				Cuenta las piezas antes de guardarlo.
+			</p>
+
+			<button
+				type="button"
+				onclick={() => cajero.marcarCompleto()}
+				class="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
+			>
+				<Icon
+					name={cajero.enviando ? 'loader-circle' : 'check'}
+					class="h-4 w-4 {cajero.enviando ? 'animate-spin' : ''}"
+					strokeWidth={2}
+				/>
+				Sí, dejar disponible
+			</button>
+			<button
+				type="button"
+				onclick={() => cajero.indicarFaltantes()}
+				class="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-glass-border px-6 py-3 font-semibold text-on-surface transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40"
+			>
+				<Icon name="circle-alert" class="h-4 w-4" strokeWidth={1.8} />
+				Faltan piezas
+			</button>
+			{#if conRevisarDespues}
+				<button
+					type="button"
+					onclick={() => cajero.revisarDespues()}
+					class="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base px-6 py-2 text-body-md text-on-surface-variant underline-offset-4 transition hover:text-on-surface hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+				>
+					Revisar después
+				</button>
+			{/if}
+		{/if}
+	</fieldset>
+{/snippet}
 
 <div class="mx-auto flex w-full max-w-5xl flex-col gap-4">
 	<section class="rounded-base border border-glass-border surface-level-1 p-4 sm:p-5">
@@ -87,29 +188,20 @@
 					</p>
 				</div>
 
-				{#if cajero.errorIniciar}
-					<p
-						class="text-body-sm mt-3 rounded-base border border-error/40 bg-error/15 p-2.5 text-error"
-						role="alert"
-					>
-						{cajero.errorIniciar}
-					</p>
-				{/if}
+				{@render errorAccion()}
 
-				<button
-					type="button"
-					onclick={() => cajero.devolverJuego()}
-					disabled={cajero.enviando}
-					class="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow disabled:cursor-not-allowed disabled:opacity-40"
-				>
-					{#if cajero.enviando}
-						<Icon name="loader-circle" class="h-4 w-4 animate-spin" strokeWidth={2} />
-						Registrando...
-					{:else}
+				{#if cajero.revision}
+					{@render preguntaCompletitud(true)}
+				{:else}
+					<button
+						type="button"
+						onclick={() => cajero.preguntarCompletitud()}
+						class="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-6 py-3 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow"
+					>
 						<Icon name="arrow-left-right" class="h-4 w-4" strokeWidth={2} />
 						Registrar devolución
-					{/if}
-				</button>
+					</button>
+				{/if}
 			{:else if cajero.modo === 'bloqueado'}
 				<div
 					class="text-body-sm mt-3 flex items-start gap-2 rounded-base border border-tertiary/40 bg-tertiary/10 p-3 text-tertiary"
@@ -121,6 +213,11 @@
 							`Este juego está «${cajero.ficha.ejemplar.estadoEjemplar}» y no se puede prestar.`}
 					</p>
 				</div>
+
+				{#if cajero.revisable}
+					{@render errorAccion()}
+					{@render preguntaCompletitud(false)}
+				{/if}
 			{/if}
 		{:else}
 			<FormField

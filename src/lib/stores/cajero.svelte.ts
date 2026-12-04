@@ -1,9 +1,14 @@
 import * as apiPrestamos from '$lib/api/prestamos';
+import * as apiInventario from '$lib/api/inventario';
+import type { Resultado } from '$lib/api/cliente';
 import { parsearRut, formatearRut, type DatosAltaSansano } from '$lib/data/junta.svelte';
 import type {
 	BusquedaSolicitante,
 	DevolucionDto,
 	Documento,
+	EdicionEjemplarDto,
+	Ejemplar,
+	EstadoEjemplar,
 	FichaEjemplar,
 	PrestamoEnCurso,
 	PrestamoJuntaDto,
@@ -11,6 +16,7 @@ import type {
 	Suspension
 } from '$lib/schemas';
 import { notificaciones } from '$lib/stores/notificaciones.svelte';
+import { simulacion } from '$lib/stores/simulacion.svelte';
 
 export type ApiPrestamos = typeof apiPrestamos;
 
@@ -19,6 +25,23 @@ export type ApiPrestamos = typeof apiPrestamos;
  * devolución (Prestado) o nada (Para revisar, Perdido, Con su dueño: la ficha explica por qué).
  */
 export type ModoCajero = 'vacio' | 'prestar' | 'devolver' | 'bloqueado';
+
+/**
+ * Guarda la revisión de completitud de un ejemplar (wiki § 1.4). Real con `inventario:editar`;
+ * sin él (Junior) la pantalla usa `simulacion.revisarEjemplar` mientras no exista la RPC.
+ */
+export type Revisar = (
+	ejemplar: Ejemplar,
+	cambios: EdicionEjemplarDto
+) => Promise<Resultado<Ejemplar>>;
+
+export const revisarConInventario: Revisar = async (ejemplar, cambios) => {
+	const respuesta = await apiInventario.actualizarEjemplar(ejemplar.idEjemplar, cambios);
+	return respuesta.ok ? { ok: true, dato: respuesta.dato.ejemplar } : respuesta;
+};
+
+/** Pregunta «¿Está completo?» abierta: elegir respuesta o escribir qué falta. */
+export type PasoRevision = 'completitud' | 'faltantes';
 
 /**
  * Modelo de pantalla del cajero (wiki § 1, #17): el juego decide el flujo (`modo`). Para prestar:
@@ -48,7 +71,14 @@ export class Cajero {
 
 	errorIniciar = $state<string | null>(null);
 
+	revision = $state<PasoRevision | null>(null);
+	faltantes = $state('');
+	errorFaltantes = $state<string | null>(null);
+
 	prestable = $derived(this.ficha !== null && this.ficha.ejemplar.estadoEjemplar === 'En bodega');
+	/** El juego cargado está «Para revisar»: se puede revisar aquí mismo. */
+	revisable = $derived(this.ficha?.ejemplar.estadoEjemplar === 'Para revisar');
+
 	modo = $derived.by((): ModoCajero => {
 		if (!this.ficha) return 'vacio';
 		if (this.prestable) return 'prestar';
@@ -62,14 +92,23 @@ export class Cajero {
 	);
 
 	#api: ApiPrestamos;
+	#revisar: Revisar;
+	#revisionSimulada: boolean;
 
-	/** `api` es reemplazable por un doble en las pruebas. */
-	constructor(api: ApiPrestamos = apiPrestamos) {
+	/** `api` y `revisar` son reemplazables por dobles en las pruebas. */
+	constructor(
+		api: ApiPrestamos = apiPrestamos,
+		revisar: Revisar = revisarConInventario,
+		revisionSimulada = false
+	) {
 		this.#api = api;
+		this.#revisar = revisar;
+		this.#revisionSimulada = revisionSimulada;
 	}
 
 	async #usarFicha(id: string) {
 		this.busqueda = id;
+		this.cancelarRevision();
 		this.buscandoFicha = true;
 		const respuesta = await this.#api.buscarEjemplar(id);
 		this.buscandoFicha = false;
@@ -82,7 +121,8 @@ export class Cajero {
 			return;
 		}
 
-		this.ficha = respuesta.dato.ficha;
+		const { ficha } = respuesta.dato;
+		this.ficha = { ...ficha, ejemplar: simulacion.aplicar(ficha.ejemplar) };
 		this.prestamoFicha = respuesta.dato.prestamoActivo;
 		this.errorBusqueda = null;
 	}
@@ -202,23 +242,117 @@ export class Cajero {
 		this.busqueda = '';
 		this.errorBusqueda = null;
 		this.errorIniciar = null;
+		this.cancelarRevision();
 	}
 
-	/** Devolución del juego cargado (modo `devolver`). */
-	devolverJuego() {
-		if (this.prestamoFicha) void this.#devolver(this.prestamoFicha);
+	/** Abre la pregunta «¿Está completo?» (devolución del juego cargado o revisión pendiente). */
+	preguntarCompletitud() {
+		this.revision = 'completitud';
+		this.errorIniciar = null;
+	}
+
+	indicarFaltantes() {
+		this.revision = 'faltantes';
+		this.errorFaltantes = null;
+	}
+
+	cancelarRevision() {
+		this.revision = null;
+		this.faltantes = '';
+		this.errorFaltantes = null;
+	}
+
+	/** «Sí, está completo»: el juego queda disponible en bodega. */
+	async marcarCompleto() {
+		if (this.modo === 'devolver' && this.prestamoFicha) {
+			const activo = this.prestamoFicha;
+			if (!(await this.#devolver(activo, 'En bodega'))) return;
+			this.#avisar(
+				'Devolución registrada',
+				`${this.#nombre(activo)} volvió de ${activo.sansano.nombreSansano} y quedó disponible.`
+			);
+			this.limpiarFicha();
+			return;
+		}
+
+		if (this.ficha && this.revisable) {
+			await this.#revisarCargado({ estadoEjemplar: 'En bodega', estadoCompletitud: 'Completo' });
+		}
+	}
+
+	/** «Faltan piezas»: el juego vuelve a bodega marcado Incompleto con lo que falta (§ 1.4). */
+	async guardarFaltantes() {
+		const comentarios = this.faltantes.trim();
+
+		if (!comentarios) {
+			this.errorFaltantes = 'Escribe qué falta, p. ej. «faltan 2 dados y una carta».';
+			return;
+		}
+
+		const cambios: EdicionEjemplarDto = {
+			estadoEjemplar: 'En bodega',
+			estadoCompletitud: 'Incompleto',
+			comentarios
+		};
+
+		if (this.modo === 'devolver' && this.prestamoFicha) {
+			const activo = this.prestamoFicha;
+			if (!(await this.#devolver(activo, 'En bodega'))) return;
+
+			const marcado = await this.#revisar(
+				{ ...activo.ejemplar, estadoEjemplar: 'En bodega' },
+				cambios
+			);
+			if (!marcado.ok) {
+				this.errorIniciar = `La devolución quedó registrada, pero no se pudo marcar como incompleto: ${marcado.error}`;
+				this.prestamoFicha = null;
+				return;
+			}
+
+			this.#avisar(
+				this.#titulo('Devolución registrada con faltantes'),
+				`${this.#nombre(activo)} quedó disponible y marcado como incompleto: «${comentarios}».`
+			);
+			this.limpiarFicha();
+			return;
+		}
+
+		if (this.ficha && this.revisable) {
+			await this.#revisarCargado(cambios);
+		}
+	}
+
+	/** «Revisar después»: la devolución queda registrada y el juego «Para revisar». */
+	async revisarDespues() {
+		const activo = this.prestamoFicha;
+		if (!activo || !(await this.#devolver(activo, 'Para revisar'))) return;
+
+		this.#avisar(
+			'Devolución registrada',
+			`${this.#nombre(activo)} volvió de ${activo.sansano.nombreSansano} y quedó «Para revisar». Escanéalo cuando lo revises.`,
+			'info'
+		);
+		this.limpiarFicha();
 	}
 
 	/** Devolución del préstamo que ya tiene el solicitante identificado (no impide prestarle otro). */
-	devolverDelSolicitante() {
-		if (this.prestamoPersona) void this.#devolver(this.prestamoPersona);
+	async devolverDelSolicitante() {
+		const activo = this.prestamoPersona;
+		if (!activo || !(await this.#devolver(activo, 'Para revisar'))) return;
+
+		this.#avisar(
+			'Devolución registrada',
+			`${this.#nombre(activo)} volvió y quedó «Para revisar». Escanéalo cuando lo revises.`,
+			'info'
+		);
+		this.prestamoPersona = null;
 	}
 
-	async #devolver(activo: PrestamoEnCurso) {
-		const devolucion: DevolucionDto = {
-			idPrestamo: activo.prestamo.idPrestamo,
-			estadoFinal: 'Para revisar'
-		};
+	async #devolver(
+		activo: PrestamoEnCurso,
+		estadoFinal: Extract<EstadoEjemplar, 'En bodega' | 'Para revisar'>
+	) {
+		const devolucion: DevolucionDto = { idPrestamo: activo.prestamo.idPrestamo, estadoFinal };
 
 		this.enviando = true;
 		this.errorIniciar = null;
@@ -227,23 +361,53 @@ export class Cajero {
 
 		if (!respuesta.ok) {
 			this.errorIniciar = respuesta.error;
+			return false;
+		}
+
+		return true;
+	}
+
+	async #revisarCargado(cambios: EdicionEjemplarDto) {
+		if (!this.ficha) return;
+		const ficha = this.ficha;
+
+		this.enviando = true;
+		this.errorIniciar = null;
+		const respuesta = await this.#revisar(ficha.ejemplar, cambios);
+		this.enviando = false;
+
+		if (!respuesta.ok) {
+			this.errorIniciar = respuesta.error;
 			return;
 		}
 
-		notificaciones.mostrar(
-			'success',
-			'Devolución registrada',
-			`${activo.juego.nombreJuego} (${activo.ejemplar.idEjemplar}) volvió de ${activo.sansano.nombreSansano} y quedó «Para revisar».`,
-			{ duracion: 8000 }
+		this.ficha = { ...ficha, ejemplar: respuesta.dato };
+		this.cancelarRevision();
+		this.#avisar(
+			this.#titulo('Revisión registrada'),
+			respuesta.dato.estadoCompletitud === 'Completo'
+				? `${this.#nombre(ficha)} quedó disponible.`
+				: `${this.#nombre(ficha)} quedó disponible y marcado como incompleto.`
 		);
+	}
 
-		if (this.prestamoPersona?.prestamo.idPrestamo === activo.prestamo.idPrestamo) {
-			this.prestamoPersona = null;
-		}
+	#nombre({
+		juego,
+		ejemplar
+	}: {
+		juego: { nombreJuego: string };
+		ejemplar: { idEjemplar: string };
+	}) {
+		return `${juego.nombreJuego} (${ejemplar.idEjemplar})`;
+	}
 
-		if (this.ficha?.ejemplar.idEjemplar === activo.ejemplar.idEjemplar) {
-			this.limpiarFicha();
-		}
+	#avisar(titulo: string, mensaje: string, tipo: 'success' | 'info' = 'success') {
+		notificaciones.mostrar(tipo, titulo, mensaje, { duracion: 8000 });
+	}
+
+	/** Solo en desarrollo se delata la simulación; en el testing debe verse igual que lo real. */
+	#titulo(titulo: string) {
+		return this.#revisionSimulada && import.meta.env.DEV ? `${titulo} (simulado)` : titulo;
 	}
 
 	async iniciar() {
