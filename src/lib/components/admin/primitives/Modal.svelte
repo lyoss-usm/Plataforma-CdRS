@@ -24,14 +24,28 @@
 	}: Props = $props();
 
 	let confirmandoCierre = $state(false);
+	let contenido = $state<HTMLElement>();
+	/** Dónde estaba el foco al pedir confirmación, para devolverlo al seguir editando. */
+	let focoPrevio: HTMLElement | null = null;
 
+	// Con datos sin guardar solo «Descartar y cerrar» cierra: repetir el clic no los descarta.
 	function intentarCerrar() {
-		if (sinGuardar && !confirmandoCierre) {
-			confirmandoCierre = true;
+		if (!sinGuardar) {
+			onclose();
 			return;
 		}
 
-		onclose();
+		if (!confirmandoCierre) {
+			const activo = document.activeElement;
+			focoPrevio = activo instanceof HTMLElement && contenido?.contains(activo) ? activo : null;
+			confirmandoCierre = true;
+		}
+	}
+
+	function seguirEditando() {
+		confirmandoCierre = false;
+		(focoPrevio?.isConnected ? focoPrevio : contenido)?.focus();
+		focoPrevio = null;
 	}
 
 	function enfocarModal(nodo: HTMLElement) {
@@ -49,7 +63,7 @@
 <svelte:window
 	onkeydown={(e) => {
 		if (e.key !== 'Escape') return;
-		if (confirmandoCierre) confirmandoCierre = false;
+		if (confirmandoCierre) seguirEditando();
 		else intentarCerrar();
 	}}
 />
@@ -70,6 +84,7 @@
 	<div
 		class="relative w-full overflow-y-auto surface-level-3 p-6 {sizeClasses[size]}"
 		tabindex="-1"
+		bind:this={contenido}
 		use:enfocarModal
 	>
 		<div class="mb-5 flex items-start justify-between gap-4">
@@ -98,7 +113,7 @@
 				<div class="mt-3 flex flex-wrap gap-2">
 					<button
 						type="button"
-						onclick={() => (confirmandoCierre = false)}
+						onclick={seguirEditando}
 						use:enfocarModal
 						class="inline-flex cursor-pointer items-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-4 py-2 font-semibold text-primary transition hover:bg-primary/20"
 					>
