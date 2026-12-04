@@ -73,6 +73,10 @@
 		)
 	);
 
+	const conDatos = $derived(
+		rut !== rutInicial || [nombre, rol, telefono, correo].some((valor) => valor.trim() !== '')
+	);
+
 	function usarExistente() {
 		const rutParseado = parsearRut(rut);
 		if (rutParseado) onusarexistente(rutParseado);
@@ -154,7 +158,7 @@
 	}
 </script>
 
-<Modal title="Alta de sansano" size="md" onclose={oncerrar}>
+<Modal title="Alta de sansano" size="md" sinGuardar={conDatos} onclose={oncerrar}>
 	{#snippet header()}
 		<p class="text-body-sm text-on-surface-variant">
 			No está registrado. Se crea al instante para no frenar la fila del mesón.

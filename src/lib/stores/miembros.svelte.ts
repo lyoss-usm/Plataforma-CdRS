@@ -90,6 +90,12 @@ export class InvitacionStaff {
 		cargo: this.#mostrarError('cargo')
 	});
 	hayErrores = $derived(Object.values(this.errores).some(Boolean));
+	/** Algo escrito: cerrar el modal sin querer no debe perderlo (#3 del testing 25-11). */
+	conDatos = $derived(
+		[this.nombre, this.rut, this.rol, this.telefono, this.correo, this.cargoSeleccion].some(
+			(valor) => valor.trim() !== ''
+		)
+	);
 
 	#api: ApiMiembros;
 	#recargar: () => Promise<void>;

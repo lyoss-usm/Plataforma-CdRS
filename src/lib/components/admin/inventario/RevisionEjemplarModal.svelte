@@ -38,7 +38,7 @@
 	});
 </script>
 
-<Modal title="Revisar devolución" size="sm" {onclose}>
+<Modal title="Revisar devolución" size="sm" sinGuardar={revision.faltantes.trim() !== ''} {onclose}>
 	{#snippet header()}
 		<p class="-mt-3 mb-4 text-body-md text-on-surface-variant">
 			{juego.nombreJuego}

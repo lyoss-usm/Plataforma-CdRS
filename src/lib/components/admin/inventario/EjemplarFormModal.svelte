@@ -61,6 +61,12 @@
 	let error = $state<string | null>(null);
 	let creado = $state<Ejemplar | null>(null);
 
+	// Cambios sin guardar respecto de lo que se abrió (el modal pide confirmar antes de cerrarse).
+	const valoresActuales = () =>
+		JSON.stringify([estado, completitud, esExterno, situacion, comentarios, componentes]);
+	const valoresIniciales = valoresActuales();
+	const sinGuardar = $derived(creado === null && valoresActuales() !== valoresIniciales);
+
 	const claseInput =
 		'w-full rounded-base border bg-surface-container-lowest px-4 py-2.5 text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/70 focus:border-primary/50';
 	const claseInputValido = `${claseInput} border-glass-border`;
@@ -201,6 +207,7 @@
 			? `Editar ${ejemplar?.idEjemplar}`
 			: `Nuevo ejemplar · ${juego.nombreJuego}`}
 	size="lg"
+	{sinGuardar}
 	{onclose}
 >
 	{#if creado}

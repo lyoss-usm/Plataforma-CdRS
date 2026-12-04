@@ -36,7 +36,7 @@
 	}
 </script>
 
-<Modal title="Invitar staff" size="lg" {onclose}>
+<Modal title="Invitar staff" size="lg" sinGuardar={invitacion.conDatos} {onclose}>
 	<form onsubmit={invitar} class="flex flex-col gap-4" novalidate>
 		<p class="text-body-md text-on-surface-variant">
 			Se envía un enlace de acceso de Supabase Auth al correo institucional y se asigna el cargo
