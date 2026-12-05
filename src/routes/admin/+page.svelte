@@ -4,6 +4,7 @@
 	import { navegacion } from '$lib/data/admin';
 	import { flags } from '$lib/flags';
 	import { adminSession } from '$lib/stores/adminSession.svelte';
+	import { escaner } from '$lib/stores/escaner.svelte';
 	import ExportarDatos from '$lib/components/exportar/ExportarDatos.svelte';
 
 	const role = $derived(adminSession.user.role);
@@ -19,6 +20,24 @@
 		</h1>
 		<p class="text-body-md text-on-surface-variant">¿Qué vamos a registrar hoy?</p>
 	</header>
+
+	<button
+		type="button"
+		onclick={() => escaner.abrir()}
+		class="mt-6 flex w-full cursor-pointer items-center gap-4 rounded-base border border-primary/50 bg-primary/10 p-4 text-left transition hover:bg-primary/20 hover:ice-glow"
+	>
+		<span
+			class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary"
+		>
+			<Icon name="scan-line" class="h-6 w-6" strokeWidth={2} />
+		</span>
+		<span class="flex min-w-0 flex-col gap-0.5">
+			<span class="font-display text-body-lg font-semibold text-primary">Escanear un juego</span>
+			<span class="text-label-md text-on-surface-variant">
+				Para prestarlo, recibir una devolución o revisarlo
+			</span>
+		</span>
+	</button>
 
 	<section class="mt-8">
 		<h2 class="font-mono text-label-md tracking-wider text-on-surface-variant uppercase">

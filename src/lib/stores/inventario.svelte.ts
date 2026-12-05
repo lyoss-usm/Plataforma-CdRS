@@ -2,6 +2,8 @@ import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import * as apiInventario from '$lib/api/inventario';
 import type { Resultado } from '$lib/api/cliente';
+import { comentarioConFaltantes } from '$lib/data/estados';
+import { notificaciones } from '$lib/stores/notificaciones.svelte';
 import type {
 	AltaEjemplarDto,
 	CreateJuegoDto,
@@ -54,6 +56,15 @@ export class Inventario {
 	disponibleDe(idJuego: number): boolean {
 		return this.ejemplaresDeJuego(idJuego).some((e) => e.estadoEjemplar === 'En bodega');
 	}
+
+	/** Copias que volvieron de un préstamo y falta revisar (wiki § 1.4). */
+	paraRevisarDe(idJuego: number): Ejemplar[] {
+		return this.ejemplaresDeJuego(idJuego).filter((e) => e.estadoEjemplar === 'Para revisar');
+	}
+
+	totalParaRevisar = $derived(
+		this.ejemplares.filter((e) => e.estadoEjemplar === 'Para revisar').length
+	);
 
 	async crearJuego(datos: CreateJuegoDto): Promise<Resultado<Juego>> {
 		const r = await this.#api.crearJuego(datos);
@@ -118,6 +129,97 @@ export class Inventario {
 		this.ejemplares = this.ejemplares.filter((e) => e.idEjemplar !== idEjemplar);
 
 		return r;
+	}
+}
+
+/**
+ * Revisión de las copias «Para revisar» de un juego desde Inventario (wiki § 1.4): una a una,
+ * «¿Está completo?» → vuelve a bodega Completo, o Incompleto con lo que falta.
+ */
+export class RevisionPendiente {
+	pendientes = $state<Ejemplar[]>([]);
+	actual = $derived<Ejemplar | null>(this.pendientes[0] ?? null);
+	revisadas = $state(0);
+	total = $derived(this.revisadas + this.pendientes.length);
+	/** Se revisó la última copia: la pantalla ya avisó y puede cerrarse. */
+	terminada = $state(false);
+
+	indicandoFaltantes = $state(false);
+	faltantes = $state('');
+	errorFaltantes = $state<string | null>(null);
+	error = $state<string | null>(null);
+	enviando = $state(false);
+
+	#inventario: Inventario;
+	#juego: Juego;
+
+	constructor(inventario: Inventario, juego: Juego) {
+		this.#inventario = inventario;
+		this.#juego = juego;
+		this.pendientes = inventario.paraRevisarDe(juego.idJuego);
+	}
+
+	indicarFaltantes() {
+		this.indicandoFaltantes = true;
+		this.errorFaltantes = null;
+	}
+
+	volver() {
+		this.indicandoFaltantes = false;
+		this.errorFaltantes = null;
+	}
+
+	marcarCompleto() {
+		return this.#guardar({ estadoEjemplar: 'En bodega', estadoCompletitud: 'Completo' });
+	}
+
+	guardarFaltantes() {
+		const faltantes = this.faltantes.trim();
+
+		if (!faltantes) {
+			this.errorFaltantes = 'Escribe qué falta, p. ej. «faltan 2 dados y una carta».';
+			return Promise.resolve();
+		}
+
+		return this.#guardar({
+			estadoEjemplar: 'En bodega',
+			estadoCompletitud: 'Incompleto',
+			comentarios: comentarioConFaltantes(this.actual?.comentarios ?? null, faltantes)
+		});
+	}
+
+	async #guardar(cambios: EdicionEjemplarDto) {
+		const actual = this.actual;
+		if (!actual) return;
+
+		this.enviando = true;
+		this.error = null;
+		const r = await this.#inventario.actualizarEjemplar(actual.idEjemplar, cambios);
+		this.enviando = false;
+
+		if (!r.ok) {
+			this.error = r.error;
+			return;
+		}
+
+		this.pendientes = this.pendientes.slice(1);
+		this.revisadas += 1;
+		this.indicandoFaltantes = false;
+		this.faltantes = '';
+
+		if (this.pendientes.length === 0) this.#terminar();
+	}
+
+	#terminar() {
+		const nombre = this.#juego.nombreJuego;
+		notificaciones.mostrar(
+			'success',
+			'Revisión registrada',
+			this.revisadas === 1
+				? `${nombre} quedó disponible.`
+				: `Las ${this.revisadas} copias de ${nombre} quedaron disponibles.`
+		);
+		this.terminada = true;
 	}
 }
 

@@ -66,6 +66,26 @@
 	let video = $state(juego?.video ?? '');
 
 	let busquedaBgg = $state('');
+
+	// Cambios sin guardar respecto de lo que se abrió (el modal pide confirmar antes de cerrarse).
+	const valoresActuales = () =>
+		JSON.stringify([
+			nombre,
+			tipo,
+			baseSeleccion,
+			edad,
+			jugadoresMin,
+			jugadoresMax,
+			duracion,
+			calificacion,
+			dificultad,
+			pathImagen,
+			idBgg,
+			manual,
+			video
+		]);
+	const valoresIniciales = valoresActuales();
+	const sinGuardar = $derived(valoresActuales() !== valoresIniciales);
 	let resultadosBgg = $state<BggSugerencia[]>([]);
 
 	let tocado = $state<Record<CampoValidable, boolean>>({
@@ -277,7 +297,12 @@
 	}
 </script>
 
-<Modal title={esEdicion ? `Editar juego #${juego?.idJuego}` : 'Nuevo juego'} size="lg" {onclose}>
+<Modal
+	title={esEdicion ? `Editar juego #${juego?.idJuego}` : 'Nuevo juego'}
+	size="lg"
+	{sinGuardar}
+	{onclose}
+>
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();

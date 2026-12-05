@@ -2,20 +2,13 @@
 	import Icon from '$lib/components/Icon.svelte';
 	import StatusBadge from '../primitives/StatusBadge.svelte';
 	import type { FichaBusqueda } from '$lib/data/junta.svelte';
+	import { tonoEstadoEjemplar } from '$lib/data/estados';
 
 	type Tono = 'neutral' | 'info' | 'success' | 'warning' | 'error';
 
 	let { ficha }: { ficha: FichaBusqueda } = $props();
 
 	const { ejemplar, juego } = $derived(ficha);
-
-	const tonoEstado: Record<typeof ejemplar.estadoEjemplar, Tono> = {
-		'En bodega': 'success',
-		Prestado: 'info',
-		Perdido: 'error',
-		'Para revisar': 'warning',
-		'Con su dueño': 'neutral'
-	};
 
 	const tonoCompletitud: Record<typeof ejemplar.estadoCompletitud, Tono> = {
 		Completo: 'neutral',
@@ -65,7 +58,7 @@
 			</p>
 
 			<div class="flex flex-wrap items-center gap-1.5">
-				<StatusBadge tone={tonoEstado[ejemplar.estadoEjemplar]}>
+				<StatusBadge tone={tonoEstadoEjemplar[ejemplar.estadoEjemplar]}>
 					{ejemplar.estadoEjemplar}
 				</StatusBadge>
 				<StatusBadge tone={tonoCompletitud[ejemplar.estadoCompletitud]}>

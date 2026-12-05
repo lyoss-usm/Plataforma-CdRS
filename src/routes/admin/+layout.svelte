@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/Icon.svelte';
@@ -6,6 +7,8 @@
 	import { flags } from '$lib/flags';
 	import { adminSession } from '$lib/stores/adminSession.svelte';
 	import Toast from '$lib/components/admin/primitives/Toast.svelte';
+	import QrEscaneoModal from '$lib/components/admin/cajero/QrEscaneoModal.svelte';
+	import { escaner } from '$lib/stores/escaner.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children, data }: LayoutProps = $props();
@@ -19,6 +22,16 @@
 
 	const role = $derived(adminSession.user.role);
 	const bottomSlots = $derived(bottomSlotsByRole[role]);
+	const slotsIzquierda = $derived(bottomSlots.slice(0, 2));
+	const slotsDerecha = $derived(bottomSlots.slice(2));
+
+	// El código escaneado se resuelve en Préstamos (el cajero muestra la acción según el estado).
+	function alEscanear(idEjemplar: string) {
+		escaner.recibir(idEjemplar);
+		if (!page.url.pathname.startsWith('/admin/prestamos')) {
+			void goto(resolve('/admin/prestamos'));
+		}
+	}
 
 	const visibleSections = $derived(
 		sidebarSections
@@ -161,8 +174,8 @@
 		class="fixed inset-x-0 bottom-0 z-40 h-16 border-t border-glass-border surface-level-1 md:hidden"
 		aria-label="Navegación principal"
 	>
-		<div class="mx-auto grid h-16 max-w-md grid-cols-3">
-			{#each bottomSlots as slot (slot.id)}
+		<div class="mx-auto grid h-16 max-w-md grid-cols-5">
+			{#snippet casilla(slot: (typeof bottomSlots)[number])}
 				<a
 					href={resolve(slot.href)}
 					aria-current={isActive(slot.id) ? 'page' : undefined}
@@ -171,9 +184,35 @@
 					<Icon class="h-6 w-6" name={slot.icon} />
 					<span class="font-mono text-[10px] tracking-wider uppercase">{slot.label}</span>
 				</a>
+			{/snippet}
+
+			{#each slotsIzquierda as slot (slot.id)}
+				{@render casilla(slot)}
+			{/each}
+			{#each { length: 2 - slotsIzquierda.length }, i (i)}
+				<span aria-hidden="true"></span>
+			{/each}
+
+			<div class="flex items-start justify-center">
+				<button
+					type="button"
+					onclick={() => escaner.abrir()}
+					class="-mt-5 flex h-16 w-16 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-full border border-primary/60 bg-primary text-on-primary shadow-lg transition hover:ice-glow"
+				>
+					<Icon class="h-6 w-6" name="scan-line" strokeWidth={2} />
+					<span class="font-mono text-[9px] font-semibold tracking-wider uppercase">Escanear</span>
+				</button>
+			</div>
+
+			{#each slotsDerecha as slot (slot.id)}
+				{@render casilla(slot)}
 			{/each}
 		</div>
 	</nav>
+
+	{#if escaner.abierto}
+		<QrEscaneoModal oncerrar={() => escaner.cerrar()} onresultado={alEscanear} />
+	{/if}
 </div>
 
 <Toast />

@@ -58,6 +58,8 @@ export interface MensajesPostgres {
 	 * `details` de los duplicados («Key (…)=(…) already exists»), pero siempre nombra la restricción.
 	 */
 	restricciones?: Record<string, string>;
+	/** Campo del formulario de cada restricción: el mensaje va también en `campos` para marcarlo. */
+	camposRestricciones?: Record<string, string>;
 	/** 42501. Sin definir, el mensaje de la RPC (que ya viene en español). */
 	sinPermiso?: string;
 	/** 23514 (CHECK o trigger que valida la fila). */
@@ -100,7 +102,12 @@ export function respuestaErrorPostgres(
 				'23514': mensajes.invalido ?? 'Los datos no cumplen las reglas del registro.'
 			}[error.code]!;
 
-		return respuestaError(conocido.status, mensaje, { codigo: conocido.codigo });
+		const campo = restriccion && mensajes.camposRestricciones?.[restriccion[0]];
+
+		return respuestaError(conocido.status, mensaje, {
+			codigo: conocido.codigo,
+			...(campo ? { campos: { [campo]: mensaje } } : {})
+		});
 	}
 
 	console.error(`${contexto}:`, error);

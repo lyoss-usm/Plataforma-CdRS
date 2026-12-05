@@ -13,12 +13,24 @@
 		rutInicial?: string;
 		/** Rechazo del servidor (p. ej. RUT o correo ya registrado). */
 		error?: string | null;
+		/** El mismo rechazo por campo, para marcarlo en el formulario. */
+		errorCampos?: Record<string, string>;
 		enviando?: boolean;
 		oncerrar: () => void;
 		oncrear: (datos: DatosAltaSansano) => void;
+		/** El RUT ya estaba registrado: usar ese sansano en vez de crearlo. */
+		onusarexistente: (datos: Pick<DatosAltaSansano, 'rut' | 'digitoVerificador'>) => void;
 	}
 
-	let { rutInicial = '', error = null, enviando = false, oncerrar, oncrear }: Props = $props();
+	let {
+		rutInicial = '',
+		error = null,
+		errorCampos = {},
+		enviando = false,
+		oncerrar,
+		oncrear,
+		onusarexistente
+	}: Props = $props();
 
 	type Campo = 'nombre' | 'rut' | 'rol' | 'telefono' | 'correo';
 
@@ -43,6 +55,32 @@
 		correo: false
 	});
 	let intentoEnvio = $state(false);
+
+	// Lo enviado: el rechazo del servidor se muestra en su campo hasta que se corrige ese valor.
+	let enviado = $state<Partial<Record<Campo, string>>>({});
+	const valores = $derived<Record<Campo, string>>({ nombre, rut, rol, telefono, correo });
+
+	function errorDe(campo: Campo): string | null {
+		if (!tocado[campo] && !intentoEnvio) return null;
+		const servidor = errorCampos[campo];
+		return validarCampo(campo) ?? (servidor && valores[campo] === enviado[campo] ? servidor : null);
+	}
+
+	const rutRegistrado = $derived(errorDe('rut') !== null && errorDe('rut') === errorCampos.rut);
+	const hayErrorDeCampo = $derived(
+		(['nombre', 'rut', 'rol', 'telefono', 'correo'] as const).some(
+			(campo) => errorCampos[campo] && errorDe(campo) === errorCampos[campo]
+		)
+	);
+
+	const conDatos = $derived(
+		rut !== rutInicial || [nombre, rol, telefono, correo].some((valor) => valor.trim() !== '')
+	);
+
+	function usarExistente() {
+		const rutParseado = parsearRut(rut);
+		if (rutParseado) onusarexistente(rutParseado);
+	}
 
 	function marcarTocado(campo: Campo) {
 		tocado[campo] = true;
@@ -109,6 +147,7 @@
 			return;
 		}
 
+		enviado = { ...valores };
 		oncrear({
 			nombre: nombre.trim(),
 			rol: rolParseado,
@@ -119,7 +158,7 @@
 	}
 </script>
 
-<Modal title="Alta de sansano" size="md" onclose={oncerrar}>
+<Modal title="Alta de sansano" size="md" sinGuardar={conDatos} onclose={oncerrar}>
 	{#snippet header()}
 		<p class="text-body-sm text-on-surface-variant">
 			No está registrado. Se crea al instante para no frenar la fila del mesón.
@@ -127,47 +166,53 @@
 	{/snippet}
 
 	<div class="flex flex-col gap-4">
-		<FormField
-			label="Nombre"
-			htmlFor="alta-nombre"
-			error={tocado.nombre || intentoEnvio ? validarCampo('nombre') : null}
-		>
+		<FormField label="Nombre" htmlFor="alta-nombre" error={errorDe('nombre')}>
 			<input
 				id="alta-nombre"
 				type="text"
 				bind:value={nombre}
 				onblur={() => marcarTocado('nombre')}
 				placeholder="Nombre y apellido"
-				aria-invalid={tocado.nombre || intentoEnvio ? validarCampo('nombre') !== null : undefined}
-				aria-describedby={tocado.nombre || intentoEnvio ? 'alta-nombre-error' : undefined}
+				aria-invalid={errorDe('nombre') !== null || undefined}
+				aria-describedby={errorDe('nombre') ? 'alta-nombre-error' : undefined}
 				class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
 			/>
 		</FormField>
 
-		<FormField
-			label="RUT"
-			htmlFor="alta-rut"
-			hint="Formato 12345678-9"
-			error={tocado.rut || intentoEnvio ? validarCampo('rut') : null}
-		>
+		<FormField label="RUT" htmlFor="alta-rut" hint="Formato 12345678-9" error={errorDe('rut')}>
 			<IdentificadorInput
 				id="alta-rut"
 				bind:value={rut}
 				largoMaximo={LARGO_RUT}
 				onblur={() => marcarTocado('rut')}
 				placeholder="12345678-9"
-				aria-invalid={tocado.rut || intentoEnvio ? validarCampo('rut') !== null : undefined}
-				aria-describedby={tocado.rut || intentoEnvio ? 'alta-rut-error' : undefined}
+				aria-invalid={errorDe('rut') !== null || undefined}
+				aria-describedby={errorDe('rut') ? 'alta-rut-error' : undefined}
 				class={claseInput}
 			/>
 		</FormField>
+
+		{#if rutRegistrado}
+			<div class="-mt-2 rounded-base border border-primary/40 bg-primary/10 p-3">
+				<p class="text-body-sm text-on-surface">
+					No hace falta crearlo: usa el registro que ya existe para seguir con el préstamo.
+				</p>
+				<button
+					type="button"
+					onclick={usarExistente}
+					class="mt-2 inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border border-primary/50 bg-primary/10 px-4 py-2 font-semibold text-primary transition hover:bg-primary/20 hover:ice-glow"
+				>
+					<Icon name="check" class="h-4 w-4" /> Usar el registro existente
+				</button>
+			</div>
+		{/if}
 
 		<div class="grid gap-4 sm:grid-cols-2">
 			<FormField
 				label="Rol (matrícula)"
 				htmlFor="alta-rol"
 				hint="Formato 202012345-4"
-				error={tocado.rol || intentoEnvio ? validarCampo('rol') : null}
+				error={errorDe('rol')}
 			>
 				<IdentificadorInput
 					id="alta-rol"
@@ -175,47 +220,39 @@
 					largoMaximo={LARGO_ROL}
 					onblur={() => marcarTocado('rol')}
 					placeholder="202012345-4"
-					aria-invalid={tocado.rol || intentoEnvio ? validarCampo('rol') !== null : undefined}
-					aria-describedby={tocado.rol || intentoEnvio ? 'alta-rol-error' : undefined}
+					aria-invalid={errorDe('rol') !== null || undefined}
+					aria-describedby={errorDe('rol') ? 'alta-rol-error' : undefined}
 					class={claseInput}
 				/>
 			</FormField>
 
-			<FormField
-				label="Teléfono"
-				htmlFor="alta-telefono"
-				error={tocado.telefono || intentoEnvio ? validarCampo('telefono') : null}
-			>
+			<FormField label="Teléfono" htmlFor="alta-telefono" error={errorDe('telefono')}>
 				<TelefonoInput
 					id="alta-telefono"
 					name="telefono"
 					bind:value={telefono}
 					inputClass={claseInput}
 					onblur={() => marcarTocado('telefono')}
-					invalid={tocado.telefono || intentoEnvio ? validarCampo('telefono') !== null : false}
-					describedby={tocado.telefono || intentoEnvio ? 'alta-telefono-error' : undefined}
+					invalid={errorDe('telefono') !== null}
+					describedby={errorDe('telefono') ? 'alta-telefono-error' : undefined}
 				/>
 			</FormField>
 		</div>
 
-		<FormField
-			label="Correo institucional"
-			htmlFor="alta-correo"
-			error={tocado.correo || intentoEnvio ? validarCampo('correo') : null}
-		>
+		<FormField label="Correo institucional" htmlFor="alta-correo" error={errorDe('correo')}>
 			<input
 				id="alta-correo"
 				type="email"
 				bind:value={correo}
 				onblur={() => marcarTocado('correo')}
 				placeholder="nombre@alumnos.usm.cl"
-				aria-invalid={tocado.correo || intentoEnvio ? validarCampo('correo') !== null : undefined}
-				aria-describedby={tocado.correo || intentoEnvio ? 'alta-correo-error' : undefined}
+				aria-invalid={errorDe('correo') !== null || undefined}
+				aria-describedby={errorDe('correo') ? 'alta-correo-error' : undefined}
 				class="w-full rounded-base border border-glass-border bg-surface-container-lowest px-3 py-2.5 text-body-md text-on-surface transition outline-none placeholder:text-on-surface-variant/60 focus:border-primary/50"
 			/>
 		</FormField>
 
-		{#if error}
+		{#if error && !hayErrorDeCampo}
 			<p
 				class="text-body-sm rounded-base border border-error/40 bg-error/15 p-2.5 text-error"
 				role="alert"

@@ -36,10 +36,17 @@ export function autorizarCajero(staff: StaffSesion | null): Response | null {
 /** Errores de Postgres del cajero: RPC de préstamos y alta de sansano (restricciones de Sansano). */
 export const mensajesCajero: MensajesPostgres = {
 	restricciones: {
-		Sansano_pkey: 'Ya existe un sansano con ese RUT.',
-		Sansano_rolSansano_key: 'Ya existe un sansano con ese rol.',
-		Sansano_telefono_key: 'El teléfono ya está registrado.',
-		Sansano_correoInstitucional_key: 'El correo ya está registrado.'
+		Sansano_pkey: 'Este RUT ya está registrado en el club.',
+		Sansano_rolSansano_key: 'Este rol ya lo tiene otro sansano. Revisa que esté bien escrito.',
+		Sansano_telefono_key: 'Este teléfono ya lo tiene otro sansano. Revisa que esté bien escrito.',
+		Sansano_correoInstitucional_key:
+			'Este correo ya lo tiene otro sansano. Revisa que esté bien escrito.'
+	},
+	camposRestricciones: {
+		Sansano_pkey: 'rut',
+		Sansano_rolSansano_key: 'rol',
+		Sansano_telefono_key: 'telefono',
+		Sansano_correoInstitucional_key: 'correo'
 	}
 };
 
